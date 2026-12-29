@@ -2,8 +2,9 @@
 // Gold multi-day trend following. Use on a DAILY gold chart, for example OANDA:XAUUSD.
 // Same rules as goldbot/trend.py. A test version: no profitable edge has been proven.
 // Costs: 0.25 per ounce per fill = half of a 0.30 spread plus 0.10 slippage.
+// Do not add a "scale" setting here: it would detach the drawings from the candles.
 strategy("Gold trend (daily)", overlay = true, initial_capital = 1000000, margin_long = 5, margin_short = 5,
-     commission_type = strategy.commission.cash_per_contract, commission_value = 0.25, max_labels_count = 500)
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.25, max_labels_count = 500, max_lines_count = 500)
 
 channelDays = input.int(20, "Entry: N-day high/low", minval = 2)
 atrDays     = input.int(20, "ATR days", minval = 2)
@@ -43,37 +44,64 @@ if pos == 0
     if ready and up
         entryLevel := topLevel
         stopLevel := topLevel - risk
-        strategy.entry("Buy", strategy.long, qty = qty, stop = entryLevel, alert_message = "Gold trend: BUY filled")
-        strategy.exit("Buy exit", "Buy", stop = stopLevel, alert_message = "Gold trend: BUY closed by stop")
+        strategy.entry("Buy", strategy.long, qty = qty, stop = entryLevel, comment = "BUY", alert_message = "Gold trend: BUY filled")
+        strategy.exit("Buy exit", "Buy", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed by stop")
     else if ready and down and allowShort
         entryLevel := lowLevel
         stopLevel := lowLevel + risk
-        strategy.entry("Sell", strategy.short, qty = qty, stop = entryLevel, alert_message = "Gold trend: SELL filled")
-        strategy.exit("Sell exit", "Sell", stop = stopLevel, alert_message = "Gold trend: SELL closed by stop")
+        strategy.entry("Sell", strategy.short, qty = qty, stop = entryLevel, comment = "SELL", alert_message = "Gold trend: SELL filled")
+        strategy.exit("Sell exit", "Sell", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed by stop")
 else if pos > 0
     bestClose := math.max(isNew ? strategy.position_avg_price : bestClose, close)
     stopLevel := math.max(stopLevel, bestClose - risk)
-    strategy.exit("Buy exit", "Buy", stop = stopLevel, alert_message = "Gold trend: BUY closed by stop")
+    strategy.exit("Buy exit", "Buy", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed by stop")
 else
     bestClose := math.min(isNew ? strategy.position_avg_price : bestClose, close)
     stopLevel := math.min(stopLevel, bestClose + risk)
-    strategy.exit("Sell exit", "Sell", stop = stopLevel, alert_message = "Gold trend: SELL closed by stop")
+    strategy.exit("Sell exit", "Sell", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed by stop")
 
-// Drawing
-plot(ema, "Trend EMA", color = color.new(color.gray, 30))
-plot(pos == 0 ? entryLevel : na, "Next entry level", color = color.blue, style = plot.style_linebr)
-plot(pos != 0 ? stopLevel : na, "Stop loss", color = color.red, linewidth = 2, style = plot.style_linebr)
-plotshape(isNew and pos > 0, "Buy", shape.labelup, location.belowbar, color.green, text = "BUY", textcolor = color.white)
-plotshape(isNew and pos < 0, "Sell", shape.labeldown, location.abovebar, color.red, text = "SELL", textcolor = color.white)
-plotshape(pos == 0 and pos[1] != 0, "Exit", shape.xcross, location.abovebar, color.orange, text = "EXIT", textcolor = color.orange)
+// Drawing. force_overlay keeps everything on the price chart.
+plot(ema, "Trend line (EMA)", color = color.new(color.gray, 30), force_overlay = true)
+plot(pos != 0 ? stopLevel : na, "Stop loss", color = color.red, linewidth = 2, style = plot.style_linebr, force_overlay = true)
 
-var table panel = table.new(position.top_right, 2, 4, bgcolor = color.new(color.black, 20), border_width = 1)
+// One line per finished trade, from the real entry fill to the real exit fill, with the result
+closedBefore = nz(strategy.closedtrades[1])
+if strategy.closedtrades > closedBefore
+    for i = closedBefore to strategy.closedtrades - 1
+        profit = strategy.closedtrades.profit(i)
+        x1 = strategy.closedtrades.entry_time(i)
+        y1 = strategy.closedtrades.entry_price(i)
+        x2 = strategy.closedtrades.exit_time(i)
+        y2 = strategy.closedtrades.exit_price(i)
+        share = profit / (strategy.equity - profit) * 100
+        tone = profit > 0 ? color.lime : color.red
+        line.new(x1, y1, x2, y2, xloc = xloc.bar_time, color = tone, style = line.style_dashed, width = 2, force_overlay = true)
+        label.new(x2, y2, (share > 0 ? "+" : "") + str.tostring(share, "0.0") + "%", xloc = xloc.bar_time, yloc = yloc.price, style = label.style_label_left, color = color.new(tone, 75), textcolor = tone, size = size.small, force_overlay = true)
+
+// The waiting order: only the current one is drawn
+var line waitLine = na
+var label waitLabel = na
 if barstate.islast
-    table.cell(panel, 0, 0, "Trend", text_color = color.white)
+    line.delete(waitLine)
+    label.delete(waitLabel)
+    if pos == 0 and not na(entryLevel)
+        waitLine := line.new(bar_index - 10, entryLevel, bar_index + 5, entryLevel, color = color.aqua, width = 2, force_overlay = true)
+        waitLabel := label.new(bar_index + 5, entryLevel, (up ? "BUY if price reaches " : "SELL if price reaches ") + str.tostring(entryLevel, format.mintick), style = label.style_label_left, color = color.aqua, textcolor = color.black, force_overlay = true)
+
+INK = color.white
+var table panel = table.new(position.bottom_right, 2, 7, bgcolor = #1e3a5f, border_width = 1, border_color = color.gray, frame_width = 1, frame_color = color.gray, force_overlay = true)
+if barstate.islast
+    table.cell(panel, 0, 0, "Trend", text_color = INK)
     table.cell(panel, 1, 0, up ? "UP" : down ? "DOWN" : "UNCLEAR", text_color = up ? color.lime : down ? color.red : color.yellow)
-    table.cell(panel, 0, 1, "Position", text_color = color.white)
-    table.cell(panel, 1, 1, pos > 0 ? "BUY open" : pos < 0 ? "SELL open" : "None", text_color = color.white)
-    table.cell(panel, 0, 2, "Waiting entry", text_color = color.white)
-    table.cell(panel, 1, 2, pos == 0 and not na(entryLevel) ? str.tostring(entryLevel, format.mintick) : "-", text_color = color.white)
-    table.cell(panel, 0, 3, "Stop loss", text_color = color.white)
-    table.cell(panel, 1, 3, na(stopLevel) ? "-" : str.tostring(stopLevel, format.mintick), text_color = color.white)
+    table.cell(panel, 0, 1, "Position", text_color = INK)
+    table.cell(panel, 1, 1, pos > 0 ? "BUY open" : pos < 0 ? "SELL open" : "None", text_color = INK)
+    table.cell(panel, 0, 2, "Waiting entry", text_color = INK)
+    table.cell(panel, 1, 2, pos == 0 and not na(entryLevel) ? str.tostring(entryLevel, format.mintick) : "-", text_color = color.aqua)
+    table.cell(panel, 0, 3, "Stop loss", text_color = INK)
+    table.cell(panel, 1, 3, na(stopLevel) ? "-" : str.tostring(stopLevel, format.mintick), text_color = color.red)
+    table.cell(panel, 0, 4, "Red line", text_color = color.red)
+    table.cell(panel, 1, 4, "Stop loss", text_color = INK)
+    table.cell(panel, 0, 5, "Gray line", text_color = color.silver)
+    table.cell(panel, 1, 5, "50-day trend", text_color = INK)
+    table.cell(panel, 0, 6, "Dashed line", text_color = color.lime)
+    table.cell(panel, 1, 6, "One trade, account % result", text_color = INK)

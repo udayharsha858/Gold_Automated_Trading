@@ -11,7 +11,13 @@ Both were run in PineTS, an open-source Pine runner, on the HistData prices used
 - Breakout, June 2025 to November 2026: 157 of 158 trades matched by day, 97% of those with the same exit price.
   The daily trend was supplied to the script in this test, so its `request.security` line has not been tested.
 
-TradingView first refused the trend script over a date format, now fixed. Neither script is confirmed to compile there yet.
+TradingView first refused the trend script over a date format, now fixed. The trend script then
+compiled there; its later display changes and the breakout script have only run in PineTS.
+
+## If the drawings do not move with the candles
+
+Remove the strategy from the chart and add it again. TradingView reads the overlay setting only when a script is
+first added. Do not set `scale` in the script: that gives it a separate price scale.
 
 ## Why TradingView shows different numbers
 
