@@ -17,7 +17,7 @@ breakevenR   = input.float(1.5, "Stop to entry after (x risk, 0 = off)", step = 
 useTrend     = input.bool(true, "Only trade with the daily trend")
 riskPct      = input.float(0.5, "Risk per trade (% of equity)", minval = 0.05, maxval = 5, step = 0.05)
 
-if not timeframe.isintraday or timeframe.multiplier > 30
+if not timeframe.isminutes or timeframe.multiplier > 30
     runtime.error("Please switch the chart to 5 minutes (30 minutes at most).")
 
 // Daily trend from the last completed day, so it does not repaint

@@ -12,7 +12,7 @@ emaDays     = input.int(50, "Trend EMA days", minval = 2)
 momDays     = input.int(20, "Trend momentum days", minval = 1)
 allowShort  = input.bool(true, "Allow sell trades")
 riskPct     = input.float(0.5, "Risk per trade (% of equity)", minval = 0.05, maxval = 5, step = 0.05)
-startTime   = input.time(timestamp("2009-08-01T00:00:00Z"), "Take trades from")
+startTime   = input.time(timestamp("01 Aug 2009 00:00 +0000"), "Take trades from")
 
 if not timeframe.isdaily or timeframe.multiplier != 1
     runtime.error("Please switch the chart to 1D (daily).")
