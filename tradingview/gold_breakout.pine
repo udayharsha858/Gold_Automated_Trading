@@ -71,7 +71,7 @@ if planNow
         planStop := buyAt - buyRisk
         planTarget := buyAt + targetR * buyRisk
         planSide := 1
-        strategy.exit("Buy exit", "Buy", stop = buyAt - buyRisk, limit = buyAt + targetR * buyRisk, comment = "EXIT", alert_message = "Gold breakout: BUY closed")
+        strategy.exit("Buy exit", "Buy", stop = buyAt - buyRisk, limit = buyAt + targetR * buyRisk, comment_loss = "stop loss hit", comment_profit = "target reached", alert_message = "Gold breakout: BUY closed")
     if not useTrend or trend == -1
         sellAt = rangeLow - buffer
         sellRisk = math.min(rangeHigh - sellAt, sellAt * maxStopPct / 100)
@@ -81,7 +81,7 @@ if planNow
         planStop := sellAt + sellRisk
         planTarget := sellAt - targetR * sellRisk
         planSide := -1
-        strategy.exit("Sell exit", "Sell", stop = sellAt + sellRisk, limit = sellAt - targetR * sellRisk, comment = "EXIT", alert_message = "Gold breakout: SELL closed")
+        strategy.exit("Sell exit", "Sell", stop = sellAt + sellRisk, limit = sellAt - targetR * sellRisk, comment_loss = "stop loss hit", comment_profit = "target reached", alert_message = "Gold breakout: SELL closed")
 
 if isNew
     side = pos > 0 ? 1 : -1
@@ -102,15 +102,15 @@ else if pos != 0 and breakevenR > 0
             stopMovedAt := time_close
         stopLevel := math.min(stopLevel, entry)
     if pos > 0
-        strategy.exit("Buy exit", "Buy", stop = stopLevel, limit = targetLevel, comment = "EXIT", alert_message = "Gold breakout: BUY closed")
+        strategy.exit("Buy exit", "Buy", stop = stopLevel, limit = targetLevel, comment_loss = na(stopMovedAt) ? "stop loss hit" : "stop at entry hit", comment_profit = "target reached", alert_message = "Gold breakout: BUY closed")
     else
-        strategy.exit("Sell exit", "Sell", stop = stopLevel, limit = targetLevel, comment = "EXIT", alert_message = "Gold breakout: SELL closed")
+        strategy.exit("Sell exit", "Sell", stop = stopLevel, limit = targetLevel, comment_loss = na(stopMovedAt) ? "stop loss hit" : "stop at entry hit", comment_profit = "target reached", alert_message = "Gold breakout: SELL closed")
 
 if endMin >= entryEndHour * 60 and pos == 0
     strategy.cancel_all()
     planEntry := na
 if endMin >= flatHour * 60 and pos != 0
-    strategy.close_all(comment = "Session end", alert_message = "Gold breakout: closed at session end", immediately = true)
+    strategy.close_all(comment = "end of session", alert_message = "Gold breakout: closed at session end", immediately = true)
 
 // Drawing. force_overlay keeps everything on the price chart.
 showRange = chartOk and weekday and startMin < flatHour * 60
@@ -145,7 +145,7 @@ if strategy.closedtrades > closedBefore
             drawEntry(x1, y1, isBuy)
             drawnEntry := x1
         line.new(x1, y1, x2, y2, xloc = xloc.bar_time, color = tone, style = line.style_dashed, width = 2, force_overlay = true)
-        label.new(x2, na, "EXIT " + price(y2) + "\n" + (share > 0 ? "+" : "") + str.tostring(share, "0.0") + "%", xloc = xloc.bar_time, yloc = isBuy ? yloc.belowbar : yloc.abovebar, style = isBuy ? label.style_label_up : label.style_label_down, color = color.orange, textcolor = color.black, size = size.normal, force_overlay = true)
+        label.new(x2, na, "EXIT " + price(y2) + "\n" + strategy.closedtrades.exit_comment(i) + "\n" + (share > 0 ? "+" : "") + str.tostring(share, "0.0") + "%", xloc = xloc.bar_time, yloc = isBuy ? yloc.belowbar : yloc.abovebar, style = isBuy ? label.style_label_up : label.style_label_down, color = color.orange, textcolor = color.black, size = size.normal, force_overlay = true)
 if strategy.opentrades > 0
     openedAt = strategy.opentrades.entry_time(0)
     if openedAt != drawnEntry
@@ -162,7 +162,7 @@ lastTradeText() =>
     string summary = "None yet"
     if n >= 0
         won = strategy.closedtrades.profit(n)
-        summary := (strategy.closedtrades.size(n) > 0 ? "BUY " : "SELL ") + price(strategy.closedtrades.entry_price(n)) + "\nEXIT " + price(strategy.closedtrades.exit_price(n)) + (won > 0 ? "\nProfit, " : "\nLoss, ") + ago(strategy.closedtrades.exit_time(n))
+        summary := (strategy.closedtrades.size(n) > 0 ? "BUY " : "SELL ") + price(strategy.closedtrades.entry_price(n)) + "\nEXIT " + price(strategy.closedtrades.exit_price(n)) + (won > 0 ? "\nProfit, " : "\nLoss, ") + ago(strategy.closedtrades.exit_time(n)) + "\nWhy: " + strategy.closedtrades.exit_comment(n)
     summary
 
 // What to do now, for trading by hand

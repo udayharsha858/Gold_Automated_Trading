@@ -33,6 +33,8 @@ bool     g_tester = false;
 string   g_peakName;
 string   g_dayName;
 string   g_startName;
+string   g_movedName;
+ulong    g_lastExit = 0;
 double   g_lastEquity = 0;
 string   g_status = "";
 string   g_lastAlert = "";
@@ -77,6 +79,7 @@ int OnInit()
    g_peakName = "GTD_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + IntegerToString(InpMagic);
    g_dayName = g_peakName + "_day";
    g_startName = g_peakName + "_start";
+   g_movedName = g_peakName + "_moved";
    if(InpResetSafety || !GlobalVariableCheck(g_peakName))
       GlobalVariableSet(g_peakName, AccountInfoDouble(ACCOUNT_BALANCE));
    if(!g_tester)
@@ -426,7 +429,11 @@ void TrailStop(const ulong ticket)
    else if((price - wanted) * side <= minGap || (target > 0 && (target - price) * side <= minGap))
       return;
    else
+     {
       ok = g_trade.PositionModify(ticket, wanted, target);
+      if(ok && MathAbs(wanted - current) >= _Point)
+         GlobalVariableSet(g_movedName, (double)PositionGetInteger(POSITION_IDENTIFIER));   // for the close reason
+     }
    if(!ok)
      {
       g_status = "Stop change refused: " + g_trade.ResultRetcodeDescription();
@@ -527,6 +534,48 @@ void Notify(const string text)
       SendNotification("Gold trend 4h: " + text);
   }
 
+//+------------------------------------------------------------------+
+//| Last closed trade of this bot and why it closed                  |
+//+------------------------------------------------------------------+
+string LastExit(ulong &found)
+  {
+   found = 0;
+   if(!HistorySelect(TimeCurrent() - 365 * 86400, TimeCurrent() + 60))
+      return("");
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0 || HistoryDealGetString(deal, DEAL_SYMBOL) != _Symbol || HistoryDealGetInteger(deal, DEAL_ENTRY) != DEAL_ENTRY_OUT)
+         continue;
+      long id = HistoryDealGetInteger(deal, DEAL_POSITION_ID);
+      bool ours = false;       // a trade closed by hand has no magic number, so look at how it was opened
+      for(int k = i - 1; k >= 0 && !ours; k--)
+        {
+         ulong start = HistoryDealGetTicket(k);
+         ours = (start != 0 && HistoryDealGetInteger(start, DEAL_POSITION_ID) == id &&
+                 HistoryDealGetInteger(start, DEAL_ENTRY) == DEAL_ENTRY_IN && HistoryDealGetInteger(start, DEAL_MAGIC) == InpMagic);
+        }
+      if(!ours)
+         continue;
+      found = deal;
+      long reason = HistoryDealGetInteger(deal, DEAL_REASON);
+      bool moved = (GlobalVariableCheck(g_movedName) && GlobalVariableGet(g_movedName) == (double)id);
+      string why = "closed by hand";
+      if(reason == DEAL_REASON_SL)
+         why = moved ? "moved stop hit, trend pulled back" : "stop loss hit";
+      else if(reason == DEAL_REASON_TP)
+         why = "day profit limit reached";
+      else if(reason == DEAL_REASON_EXPERT)
+         why = "closed by the bot, price was already past the stop or the day's profit limit";
+      else if(reason == DEAL_REASON_SO)
+         why = "closed by the broker, not enough margin";
+      double result = HistoryDealGetDouble(deal, DEAL_PROFIT) + HistoryDealGetDouble(deal, DEAL_SWAP) + HistoryDealGetDouble(deal, DEAL_COMMISSION);
+      return(StringFormat("Last trade closed at %s, %s %.2f. Why: %s",
+                          DoubleToString(HistoryDealGetDouble(deal, DEAL_PRICE), _Digits), result >= 0 ? "profit" : "loss", MathAbs(result), why));
+     }
+   return("");
+  }
+
 void Show(const bool halted)
   {
    if(g_tester)
@@ -537,7 +586,13 @@ void Show(const bool halted)
       warn = "\nTurn on Algo Trading in MT5, otherwise no order can be sent.";
    if(g_sundayBars)
       warn += "\nThis broker has Sunday bars, so results will differ from our backtest.";
-   Comment("\n\n\n\nGold trend 4h, DEMO only\nTrend: ", trend, "\n", g_status, halted ? "\nSafety stop is active" : "", warn);
+   ulong deal = 0;
+   string last = LastExit(deal);
+   if(deal != g_lastExit && TimeCurrent() - HistoryDealGetInteger(deal, DEAL_TIME) < 300)
+      Notify(last);                                   // only for a fresh close, not after a restart
+   g_lastExit = deal;
+   Comment("\n\n\n\nGold trend 4h, DEMO only\nTrend: ", trend, "\n", g_status, last == "" ? "" : "\n" + last,
+           halted ? "\nSafety stop is active" : "", warn);
   }
 
 void DrawButton()

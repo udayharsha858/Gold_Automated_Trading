@@ -20,6 +20,7 @@ Python in 141 of 141 cases (1D) and 819 of 819 (4h). Neither has been compiled i
 - **Size:** at most 0.5% of the balance at risk. If 0.01 lot risks more than that, no order is placed.
 - **Daily profit cap:** at +3% on the day the trade closes and nothing opens until tomorrow. `InpDailyProfit`, 0 turns it off.
   See `docs/daily_profit_cap.md`.
+- **Why a trade closed:** the text on the chart shows the last closed trade, its result and the reason, and an alert says so.
 - **Safety stop:** no new trades after a 10% fall from the peak balance. `InpResetSafety` restarts it. The 4h rules came close in the
   backtest, with a 9.7% fall by December 2019.
 - **Passwords:** log in inside MT5 only. None belong in this repository.

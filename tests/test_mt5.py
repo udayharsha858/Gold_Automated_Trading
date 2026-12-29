@@ -112,3 +112,22 @@ def test_drawdown_stop_ends_trading(market, tmp_path):
     balance = 1e6 + deals.pnl.cumsum()
     hit = balance <= balance.cummax().clip(lower=1e6) * 0.994
     assert hit.any() and hit.idxmax() == len(deals) - 1   # nothing opened after the limit
+
+
+def test_close_reasons(market, tmp_path):
+    folder, bars = market
+    exe = build(tmp_path, "4h", InpMaxDrawdown="99", InpDailyProfit="0.4")
+    first = int(pd.Timestamp("2025-01-01").timestamp())
+    r = subprocess.run([exe, folder / "bars.csv", folder / "4h.csv", "0", "1", "1", "1e8", str(first)],
+                       capture_output=True, text=True, env={"WHY": "1"})
+    why = pd.Series(re.findall(r"^WHY .*Why: (.*)$", r.stderr, flags=re.M))
+    deals = pd.read_csv(io.StringIO(r.stdout), header=None, names=["time", "exit", "side", "price", "lots", "pnl"])
+    exits = deals[deals.exit == 1].reset_index()
+    _, _, rm = run_trend(bars, TrendConfig(long_swap=0, short_swap=0), RiskConfig(daily_profit_cap=0.004), CostConfig(0, 0),
+                         trade_from="2025-01-01", timeframe="4h")
+    assert len(why) == len(exits)
+    capped = why == "day profit limit reached"
+    assert abs(capped.sum() - rm.capped_days) <= 1 and (exits.pnl[capped] > 0).all()
+    first_stop, moved = why == "stop loss hit", why == "moved stop hit, trend pulled back"
+    assert first_stop.sum() > 0 and moved.sum() > 5 and (first_stop | moved | capped).all()
+    assert (exits.pnl[first_stop] < 0).all() and exits.pnl[moved].mean() > exits.pnl[first_stop].mean()

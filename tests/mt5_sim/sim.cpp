@@ -16,7 +16,7 @@ typedef unsigned long ulong;
 typedef long datetime;
 struct MqlRates { datetime time; double open, high, low, close; };
 struct MqlDateTime { int day_of_week; };
-struct Deal { long time, entry; double price, lots, profit; int side; };
+struct Deal { long time, entry; double price, lots, profit; int side; long id, reason; };
 
 std::vector<MqlRates> days;
 int today = 0;
@@ -38,7 +38,9 @@ enum { PERIOD_D1, PERIOD_H4, DEAL_PROFIT, DEAL_SWAP, DEAL_COMMISSION, MQL_TESTER
        POSITION_TIME, POSITION_SYMBOL, POSITION_MAGIC, ORDER_SYMBOL, ORDER_MAGIC, ORDER_TYPE, ORDER_PRICE_OPEN, ORDER_SL,
        DEAL_SYMBOL, DEAL_TIME, DEAL_MAGIC, DEAL_ENTRY, OBJ_BUTTON, OBJPROP_XDISTANCE, OBJPROP_YDISTANCE, OBJPROP_XSIZE,
        OBJPROP_YSIZE, OBJPROP_COLOR, OBJPROP_TEXT, OBJPROP_BGCOLOR, OBJPROP_STATE, clrWhite, clrGreen, clrFireBrick,
-       CHARTEVENT_OBJECT_CLICK };
+       CHARTEVENT_OBJECT_CLICK, DEAL_POSITION_ID, DEAL_REASON, DEAL_PRICE, POSITION_IDENTIFIER,
+       DEAL_REASON_SL, DEAL_REASON_TP, DEAL_REASON_EXPERT, DEAL_REASON_SO };
+long positionId = 0;
 enum { ACCOUNT_TRADE_MODE_DEMO = 0, POSITION_TYPE_BUY = 0, POSITION_TYPE_SELL = 1, DEAL_ENTRY_IN = 0, DEAL_ENTRY_OUT = 1 };
 enum { INIT_SUCCEEDED = 0, INIT_FAILED = 1, INIT_PARAMETERS_INCORRECT = 2, ORDER_TIME_GTC = 0 };
 enum ENUM_ORDER_TYPE { ORDER_TYPE_BUY = 0, ORDER_TYPE_SELL = 1, ORDER_TYPE_BUY_STOP = 4, ORDER_TYPE_SELL_STOP = 5 };
@@ -106,7 +108,7 @@ int PositionsTotal() { return position.on; }
 ulong PositionGetTicket(int) { return 7; }
 bool PositionSelectByTicket(ulong) { return position.on; }
 string PositionGetString(int) { return _Symbol; }
-long PositionGetInteger(int p) { return p == POSITION_TYPE ? (position.side > 0 ? 0 : 1) : p == POSITION_TIME ? position.time : InpMagic; }
+long PositionGetInteger(int p) { return p == POSITION_TYPE ? (position.side > 0 ? 0 : 1) : p == POSITION_TIME ? position.time : p == POSITION_IDENTIFIER ? positionId : InpMagic; }
 double PositionGetDouble(int p) {
     return p == POSITION_SL ? position.sl : p == POSITION_TP ? position.tp : p == POSITION_VOLUME ? position.lots : p == POSITION_SWAP ? 0 : position.entry;
 }
@@ -120,18 +122,18 @@ bool HistorySelect(datetime, datetime) { return true; }
 int HistoryDealsTotal() { return deals.size(); }
 ulong HistoryDealGetTicket(int i) { return i + 1; }
 string HistoryDealGetString(ulong, int) { return _Symbol; }
-long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1].time : p == DEAL_ENTRY ? deals[t - 1].entry : InpMagic; }
+long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1].time : p == DEAL_ENTRY ? deals[t - 1].entry : p == DEAL_POSITION_ID ? deals[t - 1].id : p == DEAL_REASON ? deals[t - 1].reason : InpMagic; }
 
-double HistoryDealGetDouble(ulong t, int p) { return p == DEAL_PROFIT ? deals[t - 1].profit : 0; }
+double HistoryDealGetDouble(ulong t, int p) { return p == DEAL_PROFIT ? deals[t - 1].profit : p == DEAL_PRICE ? deals[t - 1].price : 0; }
 
 void openAt(int side, double price, double sl, double lots) {
     position.on = true; position.side = side; position.entry = price; position.sl = sl; position.tp = 0; position.lots = lots; position.time = nowT;
-    deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side});
+    deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side, ++positionId, 0});
 }
-void closeAt(double price) {
+void closeAt(double price, long reason) {
     double profit = (price - position.entry) * position.side * position.lots * OZ;
     balance += profit; position.on = false;
-    deals.push_back({nowT, DEAL_ENTRY_OUT, price, position.lots, profit, position.side});
+    deals.push_back({nowT, DEAL_ENTRY_OUT, price, position.lots, profit, position.side, positionId, reason});
 }
 struct CTrade {
     void SetExpertMagicNumber(ulong) {}
@@ -143,7 +145,7 @@ struct CTrade {
     bool Buy(double l, const string &, double, double sl, double, const char *) { openAt(1, ask, sl, l); return true; }
     bool Sell(double l, const string &, double, double sl, double, const char *) { openAt(-1, bid, sl, l); return true; }
     bool OrderDelete(ulong) { ord.on = false; return true; }
-    bool PositionClose(ulong) { closeAt(position.side > 0 ? bid : ask); return true; }
+    bool PositionClose(ulong) { closeAt(position.side > 0 ? bid : ask, DEAL_REASON_EXPERT); return true; }
     bool PositionModify(ulong, double sl, double tp) {
         if ((sl - position.sl) * position.side < 0) { std::cerr << "stop moved backwards\n"; exit(3); }
         position.sl = sl; position.tp = tp; return true;
@@ -152,6 +154,7 @@ struct CTrade {
 
 #include "bot.inc"
 
+bool explain = getenv("WHY");
 void tick(double price, double spread, bool gap) {
     bid = price; ask = price + spread;
     if (ord.on) {
@@ -160,9 +163,14 @@ void tick(double price, double spread, bool gap) {
     }
     if (position.on) {
         double p = position.side > 0 ? bid : ask;
-        if ((p - position.sl) * position.side <= 0) closeAt(gap ? p : position.sl);
-        else if (position.tp > 0 && (p - position.tp) * position.side >= 0) closeAt(gap ? p : position.tp);
+        if ((p - position.sl) * position.side <= 0) closeAt(gap ? p : position.sl, DEAL_REASON_SL);
+        else if (position.tp > 0 && (p - position.tp) * position.side >= 0) closeAt(gap ? p : position.tp, DEAL_REASON_TP);
     }
+}
+
+void why(size_t &seen) {      // the close reason the bot would show, one line per closed trade
+    if (explain && deals.size() > seen && deals.back().entry == DEAL_ENTRY_OUT) { ulong deal; std::cerr << "WHY " << LastExit(deal) << "\n"; }
+    seen = deals.size();
 }
 
 int main(int c, char **v) {
@@ -173,17 +181,18 @@ int main(int c, char **v) {
     int code = OnInit();
     if (code) return code;
     if (c > 8 && g_auto) return 4;       // outside the tester, auto must start OFF
+    size_t seen = 0;
     while (getline(fb, line)) {
         MqlRates b; std::stringstream(line) >> b.time >> x >> b.open >> x >> b.high >> x >> b.low >> x >> b.close;
         while (today + 1 < (int)days.size() && days[today + 1].time <= b.time) today++;
         nowT = b.time;
         if (b.time < first) continue;
         // A new day: the broker processes the opening price before the bot can react.
-        tick(b.open, spread, true); OnTick();
+        tick(b.open, spread, true); why(seen); OnTick(); why(seen);
         bool up = b.high - b.open < b.open - b.low;
         double path[3] = {up ? b.high : b.low, up ? b.low : b.high, b.close};
-        for (double p : path) tick(p, spread, false);
-        OnTick();
+        for (double p : path) { tick(p, spread, false); why(seen); }
+        OnTick(); why(seen);
     }
     for (auto &d : deals) printf("%ld,%ld,%d,%.4f,%.2f,%.4f\n", d.time, d.entry, d.side, d.price, d.lots, d.profit);
     return 0;

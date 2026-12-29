@@ -31,6 +31,9 @@ order already placed at the broker fills by itself.
 
 `gold_trend_auto.pine` also closes the day at +3%. The dashboard shows that price under EXIT.
 
+The last trade also says why it closed, on the dashboard and on its label: stop loss hit, moved stop hit, day profit limit
+reached, and in the breakout script target reached, stop at entry hit or end of session.
+
 ## If the drawings do not move with the candles
 
 Remove the strategy from the chart and add it again. TradingView reads the overlay setting only when a script is
