@@ -1,6 +1,6 @@
 # Gold Automated Trading
 
-First draft of a gold (XAUUSD) strategy with a backtester. It connects to no broker and places no orders.
+Gold (XAUUSD) strategies with a backtester, TradingView scripts (`tradingview/`) and an MT5 demo bot (`mt5/`). Nothing here can trade a real account.
 
 - `goldbot/strategy.py`: Asian-range breakout in the direction of the daily trend
 - `goldbot/risk.py`: position size, daily loss limit, full stop on drawdown

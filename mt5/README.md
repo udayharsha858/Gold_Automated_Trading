@@ -1,0 +1,16 @@
+# MT5 demo bot
+
+`GoldTrendDemo.mq5` trades the trend strategy inside MetaTrader 5. It uses the same rules as `goldbot/trend.py`
+and `tradingview/gold_trend.pine`; change all three together. It refuses to start on a real account.
+
+It is an MT5 Expert Advisor because the official Python package only has Windows builds, while Expert Advisors
+run in MT5 on Mac and Windows.
+
+Tested in a simulated MT5 (`tests/test_mt5.py`): 141 of 141 trades match Python on 2009-2026 prices without costs.
+It has not been compiled in MetaEditor yet.
+
+- **AUTO button:** starts OFF. OFF shows the signal and removes waiting orders; an open trade is still managed.
+- **Stop loss:** sent with every order, so it stays at the broker if MT5 closes. Trailing needs MT5 running.
+- **Size:** at most 0.5% of the balance at risk. If 0.01 lot risks more than that, no order is placed.
+- **Safety stop:** no new trades after a 10% fall from the peak balance. `InpResetSafety` restarts it.
+- **Passwords:** log in inside MT5 only. None belong in this repository.

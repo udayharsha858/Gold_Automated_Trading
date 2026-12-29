@@ -1,0 +1,179 @@
+// Runs mt5/GoldTrendDemo.mq5 against a small simulated MT5, so its trades can be compared with
+// goldbot/trend.py. It checks the logic only; it is not a substitute for compiling in MetaEditor.
+// Usage: sim bars.csv days.csv spread demo(0|1) tester(0|1) balance first_trade_time [auto_off]
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+using std::string;
+typedef unsigned long ulong;
+typedef long datetime;
+struct MqlRates { datetime time; double open, high, low, close; };
+struct MqlDateTime { int day_of_week; };
+struct Deal { long time, entry; double price, lots, profit; int side; };
+
+std::vector<MqlRates> days;
+int today = 0;
+long nowT = 0;
+double bid = 0, ask = 0, balance = 0;
+bool demoAccount = true, testerMode = true;
+struct { bool on = false; int side; double level, sl, lots; } ord;
+struct { bool on = false; int side; double entry, sl, lots; long time; } position;
+std::vector<Deal> deals;
+std::map<string, double> globals;
+const string _Symbol = "XAUUSD";
+const int _Digits = 3;
+const double _Point = 0.001;
+const double OZ = 100;      // ounces in one lot
+
+enum { PERIOD_D1, MQL_TESTER, MQL_TRADE_ALLOWED, TERMINAL_TRADE_ALLOWED, ACCOUNT_TRADE_MODE, ACCOUNT_LOGIN,
+       ACCOUNT_BALANCE, ACCOUNT_MARGIN_FREE, SYMBOL_ASK, SYMBOL_BID, SYMBOL_TRADE_STOPS_LEVEL, SYMBOL_VOLUME_STEP,
+       SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_TRADE_TICK_SIZE, POSITION_TYPE, POSITION_PRICE_OPEN, POSITION_SL,
+       POSITION_TIME, POSITION_SYMBOL, POSITION_MAGIC, ORDER_SYMBOL, ORDER_MAGIC, ORDER_TYPE, ORDER_PRICE_OPEN, ORDER_SL,
+       DEAL_SYMBOL, DEAL_TIME, DEAL_MAGIC, DEAL_ENTRY, OBJ_BUTTON, OBJPROP_XDISTANCE, OBJPROP_YDISTANCE, OBJPROP_XSIZE,
+       OBJPROP_YSIZE, OBJPROP_COLOR, OBJPROP_TEXT, OBJPROP_BGCOLOR, OBJPROP_STATE, clrWhite, clrGreen, clrFireBrick,
+       CHARTEVENT_OBJECT_CLICK };
+enum { ACCOUNT_TRADE_MODE_DEMO = 0, POSITION_TYPE_BUY = 0, POSITION_TYPE_SELL = 1, DEAL_ENTRY_IN = 0, DEAL_ENTRY_OUT = 1 };
+enum { INIT_SUCCEEDED = 0, INIT_FAILED = 1, INIT_PARAMETERS_INCORRECT = 2, ORDER_TIME_GTC = 0 };
+enum ENUM_ORDER_TYPE { ORDER_TYPE_BUY = 0, ORDER_TYPE_SELL = 1, ORDER_TYPE_BUY_STOP = 4, ORDER_TYPE_SELL_STOP = 5 };
+extern long InpMagic;
+
+double MathMax(double a, double b) { return std::max(a, b); }
+double MathMin(double a, double b) { return std::min(a, b); }
+double MathAbs(double a) { return std::fabs(a); }
+double MathFloor(double a) { return std::floor(a); }
+double MathRound(double a) { return std::round(a); }
+double NormalizeDouble(double v, int d) { double p = std::pow(10, d); return std::round(v * p) / p; }
+string DoubleToString(double v, int d) { char b[64]; snprintf(b, 64, "%.*f", d, v); return b; }
+string IntegerToString(long v) { return std::to_string(v); }
+void StringToUpper(string &s) { for (auto &c : s) c = toupper(c); }
+int StringFind(const string &a, const string &b) { auto p = a.find(b); return p == string::npos ? -1 : (int)p; }
+const char *raw(const string &s) { return s.c_str(); }
+template <class T> T raw(T v) { return v; }
+template <class... A> string StringFormat(const char *f, const A &...a) { char b[512]; snprintf(b, 512, f, raw(a)...); return b; }
+template <class... A> void Print(const A &...a) { (std::cerr << ... << a) << "\n"; }
+template <class... A> void Alert(const A &...a) { std::cerr << "ALERT "; (std::cerr << ... << a) << "\n"; }
+template <class... A> void Comment(const A &...) {}
+void SendNotification(const string &) {}
+void EventSetTimer(int) {}
+void EventKillTimer() {}
+void ChartRedraw() {}
+void ObjectDelete(long, const string &) {}
+int ObjectFind(long, const string &) { return -1; }
+void ObjectCreate(long, const string &, int, int, int, int) {}
+void ObjectSetInteger(long, const string &, int, long) {}
+void ObjectSetString(long, const string &, int, const string &) {}
+bool GlobalVariableCheck(const string &n) { return globals.count(n); }
+void GlobalVariableSet(const string &n, double v) { globals[n] = v; }
+double GlobalVariableGet(const string &n) { return globals[n]; }
+long MQLInfoInteger(int p) { return p == MQL_TESTER ? testerMode : 1; }
+long TerminalInfoInteger(int) { return 1; }
+long AccountInfoInteger(int p) { return p == ACCOUNT_TRADE_MODE ? (demoAccount ? 0 : 2) : 1; }
+double AccountInfoDouble(int) { return balance; }
+datetime TimeCurrent() { return nowT; }
+void TimeToStruct(datetime t, MqlDateTime &m) { m.day_of_week = (t / 86400 + 4) % 7; }
+datetime iTime(const string &, int, int i) { return today - i >= 0 ? days[today - i].time : 0; }
+double iClose(const string &, int, int i) { return today - i >= 0 ? days[today - i].close : 0; }
+int iBarShift(const string &, int, datetime t) { int i = today; while (i > 0 && days[i].time > t) i--; return today - i; }
+void ArraySetAsSeries(std::vector<MqlRates> &, bool) {}
+int CopyRates(const string &, int, int from, int count, std::vector<MqlRates> &out) {
+    out.clear();
+    for (int i = from; i < from + count && today - i >= 0; i++) out.push_back(days[today - i]);
+    return out.size();
+}
+double SymbolInfoDouble(const string &, int p) {
+    switch (p) { case SYMBOL_ASK: return ask; case SYMBOL_BID: return bid; case SYMBOL_VOLUME_MAX: return 1000;
+                 case SYMBOL_TRADE_TICK_SIZE: return 0.001; default: return 0.01; }
+}
+long SymbolInfoInteger(const string &, int) { return 0; }
+bool OrderCalcProfit(ENUM_ORDER_TYPE t, const string &, double lots, double a, double b, double &out) {
+    out = (b - a) * (t == ORDER_TYPE_BUY ? 1 : -1) * lots * OZ; return true;
+}
+bool OrderCalcMargin(ENUM_ORDER_TYPE, const string &, double lots, double p, double &out) { out = lots * OZ * p / 100; return true; }
+int PositionsTotal() { return position.on; }
+ulong PositionGetTicket(int) { return 7; }
+bool PositionSelectByTicket(ulong) { return position.on; }
+string PositionGetString(int) { return _Symbol; }
+long PositionGetInteger(int p) { return p == POSITION_TYPE ? (position.side > 0 ? 0 : 1) : p == POSITION_TIME ? position.time : InpMagic; }
+double PositionGetDouble(int p) { return p == POSITION_SL ? position.sl : position.entry; }
+int OrdersTotal() { return ord.on; }
+ulong OrderGetTicket(int) { return 9; }
+bool OrderSelect(ulong) { return ord.on; }
+string OrderGetString(int) { return _Symbol; }
+long OrderGetInteger(int p) { return p == ORDER_TYPE ? (ord.side > 0 ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP) : InpMagic; }
+double OrderGetDouble(int p) { return p == ORDER_SL ? ord.sl : ord.level; }
+bool HistorySelect(datetime, datetime) { return true; }
+int HistoryDealsTotal() { return deals.size(); }
+ulong HistoryDealGetTicket(int i) { return i + 1; }
+string HistoryDealGetString(ulong, int) { return _Symbol; }
+long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1].time : p == DEAL_ENTRY ? deals[t - 1].entry : InpMagic; }
+
+void openAt(int side, double price, double sl, double lots) {
+    position.on = true; position.side = side; position.entry = price; position.sl = sl; position.lots = lots; position.time = nowT;
+    deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side});
+}
+void closeAt(double price) {
+    double profit = (price - position.entry) * position.side * position.lots * OZ;
+    balance += profit; position.on = false;
+    deals.push_back({nowT, DEAL_ENTRY_OUT, price, position.lots, profit, position.side});
+}
+struct CTrade {
+    void SetExpertMagicNumber(ulong) {}
+    void SetTypeFillingBySymbol(const string &) {}
+    string ResultRetcodeDescription() { return "simulated refusal"; }
+    bool put(int s, double lots, double level, double sl) { ord.on = true; ord.side = s; ord.level = level; ord.sl = sl; ord.lots = lots; return true; }
+    bool BuyStop(double l, double p, const string &, double sl, double, int, int, const char *) { return p > ask && put(1, l, p, sl); }
+    bool SellStop(double l, double p, const string &, double sl, double, int, int, const char *) { return p < bid && put(-1, l, p, sl); }
+    bool Buy(double l, const string &, double, double sl, double, const char *) { openAt(1, ask, sl, l); return true; }
+    bool Sell(double l, const string &, double, double sl, double, const char *) { openAt(-1, bid, sl, l); return true; }
+    bool OrderDelete(ulong) { ord.on = false; return true; }
+    bool PositionClose(ulong) { closeAt(position.side > 0 ? bid : ask); return true; }
+    bool PositionModify(ulong, double sl, double) {
+        if ((sl - position.sl) * position.side < 0) { std::cerr << "stop moved backwards\n"; exit(3); }
+        position.sl = sl; return true;
+    }
+};
+
+#include "bot.inc"
+
+void tick(double price, double spread, bool gap) {
+    bid = price; ask = price + spread;
+    if (ord.on) {
+        double p = ord.side > 0 ? ask : bid;
+        if ((p - ord.level) * ord.side >= 0) { ord.on = false; openAt(ord.side, gap ? p : ord.level, ord.sl, ord.lots); }
+    }
+    if (position.on) {
+        double p = position.side > 0 ? bid : ask;
+        if ((p - position.sl) * position.side <= 0) closeAt(gap ? p : position.sl);
+    }
+}
+
+int main(int c, char **v) {
+    std::ifstream fb(v[1]), fd(v[2]);
+    double spread = atof(v[3]); demoAccount = atoi(v[4]); testerMode = atoi(v[5]); balance = atof(v[6]); long first = atol(v[7]);
+    string line; char x;
+    while (getline(fd, line)) { MqlRates r; std::stringstream(line) >> r.time >> x >> r.open >> x >> r.high >> x >> r.low >> x >> r.close; days.push_back(r); }
+    int code = OnInit();
+    if (code) return code;
+    if (c > 8 && g_auto) return 4;       // outside the tester, auto must start OFF
+    while (getline(fb, line)) {
+        MqlRates b; std::stringstream(line) >> b.time >> x >> b.open >> x >> b.high >> x >> b.low >> x >> b.close;
+        while (today + 1 < (int)days.size() && days[today + 1].time <= b.time) today++;
+        nowT = b.time;
+        if (b.time < first) continue;
+        // A new day: the broker processes the opening price before the bot can react.
+        tick(b.open, spread, true); OnTick();
+        bool up = b.high - b.open < b.open - b.low;
+        double path[3] = {up ? b.high : b.low, up ? b.low : b.high, b.close};
+        for (double p : path) tick(p, spread, false);
+        OnTick();
+    }
+    for (auto &d : deals) printf("%ld,%ld,%d,%.4f,%.2f,%.4f\n", d.time, d.entry, d.side, d.price, d.lots, d.profit);
+    return 0;
+}
