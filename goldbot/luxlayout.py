@@ -56,7 +56,8 @@ def features(bars: pd.DataFrame, seconds: int) -> pd.DataFrame:
     return d
 
 
-def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str) -> pd.DataFrame:
+def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, wider: tuple = (0.0, 0.0)) -> pd.DataFrame:
+    """`wider` moves the stop of buys and of sells further away, in dollars."""
     t, o, h, l, c = (m[k] for k in ("t", "open", "high", "low", "close"))
     ends, day, minute, close, atr, R_, r, step, trace = (d[k].to_numpy() for k in ("end", "day", "minute", "close", "atr", "R", "rsi", "step", "trace"))
     side = np.where((minute >= OPEN) & (minute <= SHUT), d[entry].to_numpy(), 0)
@@ -74,7 +75,8 @@ def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str) -> pd.DataFrame:
         if last <= j:
             continue
         p, R = o[j], float(R_[i])
-        stop, goal, why, x, strong = p - s * R, p + s * REWARD * R, "stop loss", None, False
+        W = R + wider[0 if s == 1 else 1]
+        stop, goal, why, x, strong = p - s * W, p + s * REWARD * R, "stop loss", None, False
         good_side, bad_side = (h, l) if s == 1 else (l, h)
         k, first = i + 1, j
         while x is None:
@@ -108,7 +110,7 @@ def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str) -> pd.DataFrame:
                     break
             first, k = max(end + 1, first), k + 1
         best = max(0.0, ((good_side[j:x] - p) * s).max()) if x > j else 0.0
-        rows.append((m["utc"][j], m["utc"][x], day[i], s, p, price, R, limit, best, why, int(t[x] - t[j])))
+        rows.append((m["utc"][j], m["utc"][x], day[i], s, p, price, W, limit, best, why, int(t[x] - t[j])))
         count += 1
         free = x + 1
     return pd.DataFrame(rows, columns=["entry_time", "exit_time", "day", "side", "entry", "exit", "R", "limit_out", "best", "why", "held"])

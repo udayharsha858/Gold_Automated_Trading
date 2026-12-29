@@ -30,13 +30,13 @@ def lines(d: pd.DataFrame, n: int = 14, level: float = LEVEL) -> pd.DataFrame:
     return d.assign(plus=plus, minus=minus, adx=adx, rsi=r, support=np.where(adx >= level, np.sign(plus - minus), 0).astype(int), cross=crossed)
 
 
-def one(m: dict, d: dict, i: int, s: int, j: int, last: int, entry: str, exit_: str):
+def one(m: dict, d: dict, i: int, s: int, j: int, last: int, entry: str, exit_: str, wider: tuple = (0.0, 0.0)):
     """Follow one signal. Returns the minute after which the next signal may start, and the trade or None."""
     t, o, h, l, c = (m[k] for k in ("t", "open", "high", "low", "close"))
     ends, close, support = d["end"], d["close"], d["support"]
     e, D = close[i], float(d["R"][i])
     good, bad = (h, l) if s == 1 else (l, h)
-    stop, tp1, tp2, sl1 = e - s * STOP * D, e + s * D, e + 2 * s * D, e - s * D
+    stop, tp1, tp2, sl1 = e - s * (STOP * D + wider[0 if s == 1 else 1]), e + s * D, e + 2 * s * D, e - s * D
     a, b = first((bad[j:last] - sl1) * s <= 0), first((good[j:last] - tp1) * s >= 0)
     if a > b or a == NONE:
         return j + min(b, last - j), None
@@ -86,11 +86,11 @@ def arrays(d: pd.DataFrame) -> dict:
     return {k: d[k].to_numpy() for k in ("end", "close", "R", "day", "support", "cross")}
 
 
-def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str) -> pd.DataFrame:
+def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, wider: tuple = (0.0, 0.0)) -> pd.DataFrame:
     a, free, rows = arrays(d), 0, []
     for i, s, j, last in setups(m, d, "lux", True):
         if j >= free:
-            free, row = one(m, a, i, s, j, last, entry, exit_)
+            free, row = one(m, a, i, s, j, last, entry, exit_, wider)
             rows += [row] if row else []
     return pd.DataFrame(rows, columns=COLUMNS)
 
