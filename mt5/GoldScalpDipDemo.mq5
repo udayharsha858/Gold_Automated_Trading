@@ -6,7 +6,7 @@
 //|                                                                  |
 //| Two rules, each with one trade at a time and its own bot id:     |
 //|   trend: signals with the 30m and 1h trend                       |
-//|   other: all other signals. Switch off with InpAllSignals.       |
+//|   other: all other signals. Off unless InpAllSignals is true.    |
 //|                                                                  |
 //| DEMO ACCOUNTS ONLY. No profitable edge has been proven.          |
 //| A prop firm's evaluation account can look like a demo account to |
@@ -14,7 +14,7 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.00"
+#property version   "1.10"
 
 #include <Trade/Trade.mqh>
 
@@ -23,7 +23,7 @@ input double InpExtraCost     = 0.28;   // Commission and slippage per ounce, fo
 input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
 input double InpDailyLoss     = 3.0;    // No new trade if the day could lose this much (%)
 input double InpTotalLoss     = 6.0;    // No new trade if the account could lose this much from its start (%)
-input bool   InpAllSignals    = true;   // Also trade signals that are not with the 30m and 1h trend (they lost more in our test)
+input bool   InpAllSignals    = false;  // Also trade signals that are not with the 30m and 1h trend (they lost more in our test)
 input double InpStretch       = 1.17;   // Entry: distance from the 7-candle average (ATR 14)
 input double InpStopAtr       = 2.5;    // Stop loss (x ATR 200)
 input double InpCover         = 0.50;   // Profit per ounce that pays for the costs of a trade ($)

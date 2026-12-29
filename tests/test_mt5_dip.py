@@ -67,7 +67,7 @@ def test_limits(minutes_file, tmp_path):
 
 def test_record_file(minutes_file, tmp_path):
     env = {"RECORD": str(tmp_path / "record.csv")}
-    deals = run(build(tmp_path, SCALP[1], InpAutoAtStart="true", InpTotalLoss="99"), minutes_file, 1, 0, **env)[1]
+    deals = run(build(tmp_path, SCALP[1], InpAutoAtStart="true", InpTotalLoss="99", InpAllSignals="true"), minutes_file, 1, 0, **env)[1]
     x, ends = pd.read_csv(env["RECORD"]), deals[deals.exit == 1].reset_index()
     assert len(ends) - 1 <= len(x) <= len(ends) and len(x) > 10
     assert np.allclose(x["Result with costs"], ends.pnl[:len(x)], atol=0.01) and (x.Side == ends.side[:len(x)].map({1: "BUY", -1: "SELL"})).all()
@@ -76,5 +76,5 @@ def test_record_file(minutes_file, tmp_path):
 
 
 def test_loss_limit_counts_both_rules(minutes_file, tmp_path):
-    x = run(build(tmp_path, SCALP[1], InpTotalLoss="0.6"), minutes_file)[1]
+    x = run(build(tmp_path, SCALP[1], InpTotalLoss="0.6", InpAllSignals="true"), minutes_file)[1]
     assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993                               # also with two trades open at once

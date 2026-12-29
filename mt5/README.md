@@ -46,16 +46,16 @@ Tested in the simulated MT5 (`tests/test_mt5_scalp.py`). On real 2009-2026 price
 
 # One week demo test: GoldScalpDipDemo.mq5 (5m) and GoldScalpSl1Demo.mq5 (15m)
 
-Three rules, each with its own bot id, one trade at a time and 0.25% risk. **Demo only, none is proven.** Expected from our test at BrightFunded costs, 2024-2026:
+Two rules are on, each with its own bot id, one trade at a time and 0.25% risk. **Demo only, none is proven.** Expected from our test at BrightFunded costs, 2024-2026:
 
 | Rule | Bot, chart | Trades a week: usual (range) | Won | Profit factor 2024-2026 | 2009-2026 |
 |---|---|---|---|---|---|
 | Trend | Dip, 5m | 6 (4 to 10) | 52% | 1.05 | 0.74 |
-| Other | Dip, 5m | 15 (11 to 19) | 49% | 0.89 | 0.72 |
 | SL1 touch, ADX and DI filter | Sl1, 15m | 3 (1 to 4) | 30% | 1.12 | 0.93 |
-| All together | | 25 (19 to 30) | 48% | 0.96 | 0.75 |
+| Both together | | 9 (6 to 13) | 46% | 1.08 | 0.80 |
+| Other, off | Dip, 5m | 15 (11 to 19) | 49% | 0.89 | 0.72 |
 
-Eight of ten weeks ended between -2.1% and +2.0%, and 44% of weeks made money, so one week shows whether the bots work, not whether the rules earn.
+Eight of ten weeks ended between -1.1% and +1.8%, and 47% of weeks made money, so one week shows whether the bots work, not whether the rules earn.
 
 ## Set up on a Mac
 
@@ -66,7 +66,8 @@ Eight of ten weeks ended between -2.1% and +2.0%, and 44% of weeks made money, s
 5. Turn on Algo Trading at the top, then press the AUTO button on each chart. It starts OFF every time MT5 starts.
 6. The Mac must stay awake with MT5 open. Open trades keep their stop loss at the broker, but nothing else happens while MT5 is closed.
 
-To see fewer trades, set `InpAllSignals` to false in the Dip bot's settings (F7 on the chart). That switches the Other rule off.
+The Other rule is off since 29 Dec 2026, Uday's choice: it lost in each of the years 2022 to 2026 (profit factor 0.84). `InpAllSignals` = true in the Dip bot's settings (F7 on the
+chart) switches it on, for about 15 more trades a week.
 
 ## Results
 
@@ -77,7 +78,7 @@ To see fewer trades, set `InpAllSignals` to false in the Dip bot's settings (F7 
 
 ## The rules
 
-- **Dip bot:** a 5m candle closes 1.17 ATR from its 7-candle average. With the 30m and 1h trend it is a Trend trade, otherwise an Other trade. 03:00-12:00 New York, five trades a day
+- **Dip bot:** a 5m candle closes 1.17 ATR from its 7-candle average. With the 30m and 1h trend it is a Trend trade, otherwise an Other trade, taken only if that rule is on. 03:00-12:00 New York, five trades a day
   for each rule. No fixed target: in profit it closes when movement is weak. Stop 2.5 x ATR(200), moved to the entry plus costs once the profit is as big as the stop. Closed at 16:30
   New York. The note keeps the signs seen: `sweep`, `choch`, `line` or `none`. The clock line on the chart must show the right New York time, otherwise change `InpServerAhead`.
 - **Sl1 bot:** the same signal on 15m, any time of day. D = 2.5 x ATR(200), fixed when the signal candle closes. A limit order waits at SL1 (1 D), the stop is at 2.1 D, just beyond SL2,
