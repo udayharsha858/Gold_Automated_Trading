@@ -58,6 +58,7 @@ ready  = (dayEnds ? nowReady : oldReady) == 1 and not na(atr) and time >= startT
 var float stopLevel = na
 var float bestClose = na
 var float entryLevel = na
+var int stopMovedAt = na
 var float emaShown = na
 var int trendShown = 0
 
@@ -74,6 +75,7 @@ if strategy.closedtrades > closedBefore and pos == 0
     stopLevel := na
 if pos == 0
     bestClose := na
+    stopMovedAt := na
 
 if update
     emaShown := ema
@@ -94,57 +96,118 @@ if update
             strategy.exit("Sell exit", "Sell", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed by stop")
     else if pos > 0
         bestClose := math.max(nz(bestClose, strategy.position_avg_price), dClose)
-        stopLevel := math.max(stopLevel, bestClose - risk)
+        newStop = math.max(stopLevel, bestClose - risk)
+        if newStop != stopLevel
+            stopMovedAt := time_close
+        stopLevel := newStop
         strategy.exit("Buy exit", "Buy", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed by stop")
     else
         bestClose := math.min(nz(bestClose, strategy.position_avg_price), dClose)
-        stopLevel := math.min(stopLevel, bestClose + risk)
+        newStop = math.min(stopLevel, bestClose + risk)
+        if newStop != stopLevel
+            stopMovedAt := time_close
+        stopLevel := newStop
         strategy.exit("Sell exit", "Sell", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed by stop")
 
 // Drawing. force_overlay keeps everything on the price chart.
 plot(emaShown, "Trend line (EMA)", color = color.new(color.gray, 30), display = display.pane, force_overlay = true)
 plot(pos != 0 ? stopLevel : na, "Stop loss", color = color.red, linewidth = 2, style = plot.style_linebr, display = display.pane + display.price_scale, force_overlay = true)
 
-// One line per finished trade, from the real entry fill to the real exit fill, with the result
+// Every trade: entry and exit labels with their prices, joined by a dashed line (green = profit, red = loss).
+// The labels sit on the opposite side of the candle from TradingView's own marks, so they do not overlap.
+price(float p) => str.tostring(p, "#,##0.00")
+drawEntry(int t, float p, bool isBuy) =>
+    label.new(t, na, (isBuy ? "BUY " : "SELL ") + price(p), xloc = xloc.bar_time, yloc = isBuy ? yloc.abovebar : yloc.belowbar, style = isBuy ? label.style_label_down : label.style_label_up, color = isBuy ? color.green : color.red, textcolor = color.white, size = size.normal, force_overlay = true)
+
+var int drawnEntry = 0
 if strategy.closedtrades > closedBefore
     for i = closedBefore to strategy.closedtrades - 1
         profit = strategy.closedtrades.profit(i)
+        isBuy = strategy.closedtrades.size(i) > 0
         x1 = strategy.closedtrades.entry_time(i)
         y1 = strategy.closedtrades.entry_price(i)
         x2 = strategy.closedtrades.exit_time(i)
         y2 = strategy.closedtrades.exit_price(i)
         share = profit / (strategy.equity - profit) * 100
         tone = profit > 0 ? color.lime : color.red
+        if x1 != drawnEntry
+            drawEntry(x1, y1, isBuy)
+            drawnEntry := x1
         line.new(x1, y1, x2, y2, xloc = xloc.bar_time, color = tone, style = line.style_dashed, width = 2, force_overlay = true)
-        label.new(x2, y2, (share > 0 ? "+" : "") + str.tostring(share, "0.0") + "%", xloc = xloc.bar_time, yloc = yloc.price, style = label.style_label_left, color = color.new(tone, 75), textcolor = tone, size = size.small, force_overlay = true)
+        label.new(x2, na, "EXIT " + price(y2) + "\n" + (share > 0 ? "+" : "") + str.tostring(share, "0.0") + "%", xloc = xloc.bar_time, yloc = isBuy ? yloc.belowbar : yloc.abovebar, style = isBuy ? label.style_label_up : label.style_label_down, color = color.orange, textcolor = color.black, size = size.normal, force_overlay = true)
+if strategy.opentrades > 0
+    openedAt = strategy.opentrades.entry_time(0)
+    if openedAt != drawnEntry
+        drawEntry(openedAt, strategy.opentrades.entry_price(0), strategy.opentrades.size(0) > 0)
+        drawnEntry := openedAt
 
-// The waiting order: only the current one is drawn
-var line waitLine = na
-var label waitLabel = na
-if barstate.islast
-    line.delete(waitLine)
-    label.delete(waitLabel)
-    if pos == 0 and not na(entryLevel)
-        waitLine := line.new(bar_index - 10, entryLevel, bar_index + 5, entryLevel, color = color.aqua, width = 2, force_overlay = true)
-        waitLabel := label.new(bar_index + 5, entryLevel, (trendShown == 1 ? "BUY if price reaches " : "SELL if price reaches ") + str.tostring(entryLevel, format.mintick), style = label.style_label_left, color = color.aqua, textcolor = color.black, force_overlay = true)
+// A strategy skips the live candle until it closes, so barstate.islast alone would draw nothing after loading
+lastRun = barstate.islast or barstate.islastconfirmedhistory
+ago(int t) =>
+    hours = math.round((time_close - t) / 3600000)
+    hours < 1 ? "just now" : hours < 48 ? str.tostring(hours) + " hours ago" : str.tostring(math.round(hours / 24)) + " days ago"
+lastTradeText() =>
+    n = strategy.closedtrades - 1
+    string summary = "None yet"
+    if n >= 0
+        won = strategy.closedtrades.profit(n)
+        summary := (strategy.closedtrades.size(n) > 0 ? "BUY " : "SELL ") + price(strategy.closedtrades.entry_price(n)) + "\nEXIT " + price(strategy.closedtrades.exit_price(n)) + (won > 0 ? "\nProfit, " : "\nLoss, ") + ago(strategy.closedtrades.exit_time(n))
+    summary
 
+info = not chartOk ? "No trades here:\nuse 1D or lower" : "Daily signals\nTrend: " + (trendShown == 1 ? "UP" : trendShown == -1 ? "DOWN" : "UNCLEAR") + (goldChart ? "" : "\nMade for gold charts")
+infoColor = chartOk and goldChart ? color.white : color.yellow
+
+// What to do now, for trading by hand
+isUp = pos != 0 ? pos > 0 : trendShown == 1
+word = isUp ? "BUY" : "SELL"
+waiting = pos == 0 and not na(entryLevel)
+nowEntry = pos != 0 ? strategy.position_avg_price : entryLevel
+nowStop = stopLevel
+action = pos != 0 ? "HOLD " + word : waiting ? "PLACE " + word + " STOP" : "WAIT"
+actionColor = pos == 0 and not waiting ? color.gray : isUp ? color.green : color.red
+stopNote = pos == 0 ? "" : na(stopMovedAt) ? "\nnot moved yet" : "\nmoved " + ago(stopMovedAt)
+advice = pos != 0 ? word + " trade is open. Keep the stop loss at " + price(nowStop) + ".\nCheck again when the day closes (5 pm New York): if this price changed, move your stop loss to it." :
+     waiting ? "Put a " + word + " STOP order at " + price(nowEntry) + " with stop loss " + price(nowStop) + ".\nWhen the day closes (5 pm New York), change it to the new prices shown here." :
+     "No clear trend. Cancel any waiting order and check again when the day closes (5 pm New York)."
+
+// Current prices to use, drawn at the right edge
+var line entryLine = na
+var label entryTag = na
+var line stopLine = na
+var label stopTag = na
+if lastRun
+    line.delete(entryLine)
+    label.delete(entryTag)
+    line.delete(stopLine)
+    label.delete(stopTag)
+    if not na(nowEntry)
+        entryLine := line.new(bar_index - 5, nowEntry, bar_index + 8, nowEntry, color = color.aqua, width = 2, force_overlay = true)
+        entryTag := label.new(bar_index + 8, nowEntry, (pos != 0 ? "Entered " : isUp ? "BUY STOP " : "SELL STOP ") + price(nowEntry), style = label.style_label_left, color = color.aqua, textcolor = color.black, force_overlay = true)
+    if not na(nowStop)
+        stopLine := line.new(bar_index - 5, nowStop, bar_index + 8, nowStop, color = color.red, width = 2, style = line.style_dotted, force_overlay = true)
+        stopTag := label.new(bar_index + 8, nowStop, "STOP LOSS " + price(nowStop), style = label.style_label_left, color = color.red, textcolor = color.white, force_overlay = true)
+
+// Dashboard
 INK = color.white
-var table panel = table.new(position.bottom_right, 2, 8, bgcolor = #1e3a5f, border_width = 1, border_color = color.gray, frame_width = 1, frame_color = color.gray, force_overlay = true)
-if barstate.islast
-    table.cell(panel, 0, 0, "Trend", text_color = INK)
-    table.cell(panel, 1, 0, trendShown == 1 ? "UP" : trendShown == -1 ? "DOWN" : "UNCLEAR", text_color = trendShown == 1 ? color.lime : trendShown == -1 ? color.red : color.yellow)
-    table.cell(panel, 0, 1, "Position", text_color = INK)
-    table.cell(panel, 1, 1, pos > 0 ? "BUY open" : pos < 0 ? "SELL open" : "None", text_color = INK)
-    table.cell(panel, 0, 2, "Waiting entry", text_color = INK)
-    table.cell(panel, 1, 2, pos == 0 and not na(entryLevel) ? str.tostring(entryLevel, format.mintick) : "-", text_color = color.aqua)
-    table.cell(panel, 0, 3, "Stop loss", text_color = INK)
-    table.cell(panel, 1, 3, na(stopLevel) ? "-" : str.tostring(stopLevel, format.mintick), text_color = color.red)
-    table.cell(panel, 0, 4, "Red line", text_color = color.red)
-    table.cell(panel, 1, 4, "Stop loss", text_color = INK)
-    table.cell(panel, 0, 5, "Gray line", text_color = color.silver)
-    table.cell(panel, 1, 5, "50-day trend", text_color = INK)
-    table.cell(panel, 0, 6, "Dashed line", text_color = color.lime)
-    table.cell(panel, 1, 6, "One trade, account % result", text_color = INK)
-    if not chartOk or not goldChart
-        table.cell(panel, 0, 7, "NOTE", text_color = color.yellow)
-        table.cell(panel, 1, 7, chartOk ? "Made for gold (XAUUSD) charts" : "No trades here: use 1D or lower", text_color = color.yellow)
+HEAD = #0f2742
+var table panel = table.new(position.bottom_center, 6, 3, bgcolor = #1e3a5f, border_width = 1, border_color = color.gray, frame_width = 2, frame_color = color.silver, force_overlay = true)
+var bool merged = false
+head(int c, string words) => table.cell(panel, c, 0, words, text_color = color.silver, bgcolor = HEAD, text_size = size.small)
+cell(int c, string words, color ink) => table.cell(panel, c, 1, words, text_color = ink, text_size = size.normal)
+if lastRun
+    head(0, "DO NOW")
+    head(1, "ENTRY PRICE")
+    head(2, "STOP LOSS")
+    head(3, "EXIT")
+    head(4, "LAST TRADE")
+    head(5, "SIGNALS")
+    table.cell(panel, 0, 1, action, text_color = color.white, bgcolor = actionColor, text_size = size.large)
+    cell(1, na(nowEntry) ? "-" : price(nowEntry), color.aqua)
+    cell(2, na(nowStop) ? "-" : price(nowStop) + stopNote, color.white)
+    cell(3, "No fixed target.\nStop loss moves\nand closes it", INK)
+    cell(4, lastTradeText(), INK)
+    cell(5, info, infoColor)
+    table.cell(panel, 0, 2, advice, text_color = color.yellow, text_size = size.normal)
+    if not merged
+        table.merge_cells(panel, 0, 2, 5, 2)
+        merged := true

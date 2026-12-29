@@ -40,9 +40,15 @@ var float rangeLow = na
 var float stopLevel = na
 var float targetLevel = na
 var float riskSize = na
+var float planEntry = na
+var float planStop = na
+var float planTarget = na
+var int planSide = 0
+var int stopMovedAt = na
 if newDay
     rangeHigh := na
     rangeLow := na
+    planEntry := na
 inRange = chartOk and weekday and startMin < rangeEndHour * 60
 if inRange
     rangeHigh := na(rangeHigh) ? high : math.max(rangeHigh, high)
@@ -61,12 +67,20 @@ if planNow
         buyRisk = math.min(buyAt - rangeLow, buyAt * maxStopPct / 100)
         buyQty = strategy.equity * riskPct / 100 / ((buyRisk + 0.5) * syminfo.pointvalue)
         strategy.entry("Buy", strategy.long, qty = buyQty, stop = buyAt, comment = "BUY", oca_name = "day", oca_type = strategy.oca.cancel, alert_message = "Gold breakout: BUY filled")
+        planEntry := buyAt
+        planStop := buyAt - buyRisk
+        planTarget := buyAt + targetR * buyRisk
+        planSide := 1
         strategy.exit("Buy exit", "Buy", stop = buyAt - buyRisk, limit = buyAt + targetR * buyRisk, comment = "EXIT", alert_message = "Gold breakout: BUY closed")
     if not useTrend or trend == -1
         sellAt = rangeLow - buffer
         sellRisk = math.min(rangeHigh - sellAt, sellAt * maxStopPct / 100)
         sellQty = strategy.equity * riskPct / 100 / ((sellRisk + 0.5) * syminfo.pointvalue)
         strategy.entry("Sell", strategy.short, qty = sellQty, stop = sellAt, comment = "SELL", oca_name = "day", oca_type = strategy.oca.cancel, alert_message = "Gold breakout: SELL filled")
+        planEntry := sellAt
+        planStop := sellAt + sellRisk
+        planTarget := sellAt - targetR * sellRisk
+        planSide := -1
         strategy.exit("Sell exit", "Sell", stop = sellAt + sellRisk, limit = sellAt - targetR * sellRisk, comment = "EXIT", alert_message = "Gold breakout: SELL closed")
 
 if isNew
@@ -74,12 +88,18 @@ if isNew
     planned = pos > 0 ? rangeHigh + mid * bufferPct / 100 : rangeLow - mid * bufferPct / 100
     riskSize := math.min(math.abs(planned - (pos > 0 ? rangeLow : rangeHigh)), planned * maxStopPct / 100)
     stopLevel := planned - side * riskSize
+    stopMovedAt := na
+    planEntry := na
     targetLevel := planned + side * targetR * riskSize
 else if pos != 0 and breakevenR > 0
     entry = strategy.position_avg_price
     if pos > 0 and high >= entry + breakevenR * riskSize
+        if stopLevel < entry
+            stopMovedAt := time_close
         stopLevel := math.max(stopLevel, entry)
     if pos < 0 and low <= entry - breakevenR * riskSize
+        if stopLevel > entry
+            stopMovedAt := time_close
         stopLevel := math.min(stopLevel, entry)
     if pos > 0
         strategy.exit("Buy exit", "Buy", stop = stopLevel, limit = targetLevel, comment = "EXIT", alert_message = "Gold breakout: BUY closed")
@@ -88,6 +108,7 @@ else if pos != 0 and breakevenR > 0
 
 if endMin >= entryEndHour * 60 and pos == 0
     strategy.cancel_all()
+    planEntry := na
 if endMin >= flatHour * 60 and pos != 0
     strategy.close_all(comment = "Session end", alert_message = "Gold breakout: closed at session end", immediately = true)
 
@@ -99,20 +120,104 @@ plot(pos != 0 ? stopLevel : na, "Stop loss", color = color.red, linewidth = 2, s
 plot(pos != 0 ? targetLevel : na, "Target", color = color.green, style = plot.style_linebr, display = display.pane, force_overlay = true)
 bgcolor(inRange ? color.new(color.blue, 92) : na, title = "Asian range", force_overlay = true)
 
-// One line per finished trade, from the real entry fill to the real exit fill, with the result
 closedBefore = nz(strategy.closedtrades[1])
+if strategy.closedtrades > closedBefore
+    planEntry := na
+
+// Every trade: entry and exit labels with their prices, joined by a dashed line (green = profit, red = loss).
+// The labels sit on the opposite side of the candle from TradingView's own marks, so they do not overlap.
+price(float p) => str.tostring(p, "#,##0.00")
+drawEntry(int t, float p, bool isBuy) =>
+    label.new(t, na, (isBuy ? "BUY " : "SELL ") + price(p), xloc = xloc.bar_time, yloc = isBuy ? yloc.abovebar : yloc.belowbar, style = isBuy ? label.style_label_down : label.style_label_up, color = isBuy ? color.green : color.red, textcolor = color.white, size = size.normal, force_overlay = true)
+
+var int drawnEntry = 0
 if strategy.closedtrades > closedBefore
     for i = closedBefore to strategy.closedtrades - 1
         profit = strategy.closedtrades.profit(i)
+        isBuy = strategy.closedtrades.size(i) > 0
         x1 = strategy.closedtrades.entry_time(i)
         y1 = strategy.closedtrades.entry_price(i)
         x2 = strategy.closedtrades.exit_time(i)
         y2 = strategy.closedtrades.exit_price(i)
         share = profit / (strategy.equity - profit) * 100
         tone = profit > 0 ? color.lime : color.red
+        if x1 != drawnEntry
+            drawEntry(x1, y1, isBuy)
+            drawnEntry := x1
         line.new(x1, y1, x2, y2, xloc = xloc.bar_time, color = tone, style = line.style_dashed, width = 2, force_overlay = true)
-        label.new(x2, y2, (share > 0 ? "+" : "") + str.tostring(share, "0.0") + "%", xloc = xloc.bar_time, yloc = yloc.price, style = label.style_label_left, color = color.new(tone, 75), textcolor = tone, size = size.small, force_overlay = true)
+        label.new(x2, na, "EXIT " + price(y2) + "\n" + (share > 0 ? "+" : "") + str.tostring(share, "0.0") + "%", xloc = xloc.bar_time, yloc = isBuy ? yloc.belowbar : yloc.abovebar, style = isBuy ? label.style_label_up : label.style_label_down, color = color.orange, textcolor = color.black, size = size.normal, force_overlay = true)
+if strategy.opentrades > 0
+    openedAt = strategy.opentrades.entry_time(0)
+    if openedAt != drawnEntry
+        drawEntry(openedAt, strategy.opentrades.entry_price(0), strategy.opentrades.size(0) > 0)
+        drawnEntry := openedAt
 
-var table panel = table.new(position.bottom_right, 1, 1, bgcolor = #1e3a5f, frame_width = 1, frame_color = color.gray, force_overlay = true)
-if barstate.islast
-    table.cell(panel, 0, 0, chartOk ? "Blue: Asian range. Red: stop loss. Green: target." : "Breakout takes no trades here: use a 5m or 15m chart", text_color = chartOk ? color.white : color.yellow)
+// A strategy skips the live candle until it closes, so barstate.islast alone would draw nothing after loading
+lastRun = barstate.islast or barstate.islastconfirmedhistory
+ago(int t) =>
+    hours = math.round((time_close - t) / 3600000)
+    hours < 1 ? "just now" : hours < 48 ? str.tostring(hours) + " hours ago" : str.tostring(math.round(hours / 24)) + " days ago"
+lastTradeText() =>
+    n = strategy.closedtrades - 1
+    string summary = "None yet"
+    if n >= 0
+        won = strategy.closedtrades.profit(n)
+        summary := (strategy.closedtrades.size(n) > 0 ? "BUY " : "SELL ") + price(strategy.closedtrades.entry_price(n)) + "\nEXIT " + price(strategy.closedtrades.exit_price(n)) + (won > 0 ? "\nProfit, " : "\nLoss, ") + ago(strategy.closedtrades.exit_time(n))
+    summary
+
+// What to do now, for trading by hand
+isUp = pos != 0 ? pos > 0 : planSide == 1
+word = isUp ? "BUY" : "SELL"
+waiting = pos == 0 and not na(planEntry)
+nowEntry = pos != 0 ? strategy.position_avg_price : planEntry
+nowStop = pos != 0 ? stopLevel : waiting ? planStop : na
+nowTarget = pos != 0 ? targetLevel : waiting ? planTarget : na
+action = not chartOk ? "USE 5m or 15m" : pos != 0 ? "HOLD " + word : waiting ? "PLACE " + word + " STOP" : "WAIT"
+actionColor = pos == 0 and not waiting ? color.gray : isUp ? color.green : color.red
+stopNote = pos == 0 ? "" : na(stopMovedAt) ? "\nnot moved yet" : "\nmoved " + ago(stopMovedAt)
+advice = not chartOk ? "Breakout takes no trades on this timeframe. Use a 5m or 15m chart." :
+     pos != 0 ? word + " trade is open. Close it at " + str.tostring(flatHour) + ":00 London time if neither price is reached." :
+     waiting ? "Put a " + word + " STOP order at " + price(nowEntry) + ", stop loss " + price(nowStop) + ", target " + price(nowTarget) + ".\nCancel it at " + str.tostring(entryEndHour) + ":00 London time." :
+     "No order now. The next check is at " + str.tostring(rangeEndHour) + ":00 London time."
+
+// Current prices to use, drawn at the right edge
+var line entryLine = na
+var label entryTag = na
+var line stopLine = na
+var label stopTag = na
+if lastRun
+    line.delete(entryLine)
+    label.delete(entryTag)
+    line.delete(stopLine)
+    label.delete(stopTag)
+    if not na(nowEntry)
+        entryLine := line.new(bar_index - 5, nowEntry, bar_index + 8, nowEntry, color = color.aqua, width = 2, force_overlay = true)
+        entryTag := label.new(bar_index + 8, nowEntry, (pos != 0 ? "Entered " : isUp ? "BUY STOP " : "SELL STOP ") + price(nowEntry), style = label.style_label_left, color = color.aqua, textcolor = color.black, force_overlay = true)
+    if not na(nowStop)
+        stopLine := line.new(bar_index - 5, nowStop, bar_index + 8, nowStop, color = color.red, width = 2, style = line.style_dotted, force_overlay = true)
+        stopTag := label.new(bar_index + 8, nowStop, "STOP LOSS " + price(nowStop), style = label.style_label_left, color = color.red, textcolor = color.white, force_overlay = true)
+
+// Dashboard
+INK = color.white
+HEAD = #0f2742
+var table panel = table.new(position.bottom_center, 6, 3, bgcolor = #1e3a5f, border_width = 1, border_color = color.gray, frame_width = 2, frame_color = color.silver, force_overlay = true)
+var bool merged = false
+head(int c, string words) => table.cell(panel, c, 0, words, text_color = color.silver, bgcolor = HEAD, text_size = size.small)
+cell(int c, string words, color ink) => table.cell(panel, c, 1, words, text_color = ink, text_size = size.normal)
+if lastRun
+    head(0, "DO NOW")
+    head(1, "ENTRY PRICE")
+    head(2, "STOP LOSS")
+    head(3, "EXIT")
+    head(4, "LAST TRADE")
+    head(5, "WARNING")
+    table.cell(panel, 0, 1, action, text_color = color.white, bgcolor = actionColor, text_size = size.large)
+    cell(1, na(nowEntry) ? "-" : price(nowEntry), color.aqua)
+    cell(2, na(nowStop) ? "-" : price(nowStop) + stopNote, color.white)
+    cell(3, na(nowTarget) ? "-" : "Target " + price(nowTarget), INK)
+    cell(4, lastTradeText(), INK)
+    cell(5, "Breakout lost 27%\nin 2009-2020.\nFor comparison only", color.orange)
+    table.cell(panel, 0, 2, advice, text_color = color.yellow, text_size = size.normal)
+    if not merged
+        table.merge_cells(panel, 0, 2, 5, 2)
+        merged := true

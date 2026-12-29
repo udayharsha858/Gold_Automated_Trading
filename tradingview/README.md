@@ -23,6 +23,12 @@ Both were run in PineTS, an open-source Pine runner, on the HistData prices used
 TradingView first refused the trend script over a date format, now fixed. The trend script then
 compiled there; its later display changes and the breakout script have only run in PineTS.
 
+## The dashboard
+
+It sits at the bottom of the chart: what to do now, entry price, stop loss, the last trade and the next step. A
+strategy runs only when a candle closes, so a trade filled inside a candle shows there after that candle closes. An
+order already placed at the broker fills by itself.
+
 ## If the drawings do not move with the candles
 
 Remove the strategy from the chart and add it again. TradingView reads the overlay setting only when a script is
