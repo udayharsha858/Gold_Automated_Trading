@@ -1,0 +1,59 @@
+"""The SL1 bot's own source in the simulated MT5, against goldbot/levels.py."""
+import numpy as np
+import pandas as pd
+
+from goldbot.levels import simulate
+from goldbot.luxlayout import features
+from test_confluence import BARS, M
+from test_mt5 import SCALP, build, pytestmark  # noqa: F401
+from test_mt5_scalp import FIRST, minutes_file, run  # noqa: F401
+
+OPEN = {"InpDailyProfit": "0", "InpDailyLoss": "50", "InpTotalLoss": "99"}
+
+
+def test_same_trades_as_python(minutes_file, tmp_path):
+    code, deals, _ = run(build(tmp_path, SCALP[2], **OPEN), minutes_file, names=["time", "exit", "side", "price", "lots", "pnl", "note"], M15="1", NOTES="1")
+    d = features(BARS, 900)
+    py = simulate(M, d, "lux", "touch", "tp2", True)
+    at = M["t"][np.searchsorted(M["utc"], py.entry_time)]
+    py = py[at >= FIRST].assign(t=at[at >= FIRST])
+    a, b = deals[deals.exit == 0].reset_index(), deals[deals.exit == 1].reset_index()
+    both = py.merge(pd.DataFrame({"t": a.time, "bot": a.price, "bot_side": a.side, "bot_out": b.price.reindex(a.index), "held_bot": b.time.reindex(a.index) - a.time,
+                                  "note": a.note}), on="t")
+    assert code == 0 and len(py) > 20 and len(both) >= 0.95 * max(len(py), len(a))
+    assert (both.side == both.bot_side).all() and (both.entry - both.bot).abs().max() < 0.01
+    assert ((both.exit - both.bot_out).abs() < 0.05 * both.R).mean() > 0.95
+    assert (both.held_bot[(both.bot_out - both.bot) * both.bot_side > 0] >= 60).all()
+    assert a.note.isin(["sl1: with", "sl1: against", "sl1: unclear"]).all() and a.note.nunique() == 3
+
+
+def test_locks(minutes_file, tmp_path):
+    exe = build(tmp_path, SCALP[2])
+    assert run(exe, minutes_file, M15="1", demo=0, tester=0)[0] == 1                 # real account
+    assert run(exe, minutes_file, NETTING="1", M15="1")[0] == 1                      # trades of two bots would mix
+    assert run(exe, minutes_file)[0] == 1                                            # 5m chart
+    assert run(exe, minutes_file, 1, 0, 1e6, "auto_off", M15="1")[:2] == (0, None)   # auto starts OFF, signals only
+    assert run(exe, minutes_file, COMPANY="BrightFunded", M15="1")[:2] == (0, None)  # prop account: never trades
+    assert run(exe, minutes_file, balance=300, M15="1")[1] is None                   # too small for 0.01 lot at 0.25%
+
+
+def test_limits(minutes_file, tmp_path):
+    every = run(build(tmp_path, SCALP[2], **OPEN), minutes_file, M15="1")[1]
+    x = run(build(tmp_path, SCALP[2], InpTotalLoss="0.6"), minutes_file, M15="1")[1]
+    assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993 and len(x) < len(every)
+    risk = -every[every.exit == 1].pnl.min() / 1e7
+    assert 0.0015 < risk < 0.004                                                     # about 0.25% for a full stop
+
+
+def test_with_trend_only(minutes_file, tmp_path):
+    x = run(build(tmp_path, SCALP[2], InpWithTrend="true"), minutes_file, names=["time", "exit", "side", "price", "lots", "pnl", "note"], M15="1", NOTES="1")[1]
+    assert (x[x.exit == 0].note == "sl1: with").all() and len(x) > 4
+
+
+def test_record_file(minutes_file, tmp_path):
+    env = {"RECORD": str(tmp_path / "record.csv"), "M15": "1"}
+    deals = run(build(tmp_path, SCALP[2], InpAutoAtStart="true", InpTotalLoss="99"), minutes_file, 1, 0, **env)[1]
+    x, ends = pd.read_csv(env["RECORD"]), deals[deals.exit == 1].reset_index()
+    assert len(ends) - 1 <= len(x) <= len(ends) and len(x) > 10
+    assert np.allclose(x["Result with costs"], ends.pnl[:len(x)], atol=0.01) and (x.Side == ends.side[:len(x)].map({1: "BUY", -1: "SELL"})).all()
+    assert x["Why it closed"].notna().all() and x["Why it closed"].nunique() > 1

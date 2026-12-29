@@ -12,7 +12,7 @@ from test_mt5_scalp import FIRST, minutes_file, run  # noqa: F401
 
 @pytest.mark.parametrize("seconds", (300, 900))
 def test_same_trades_as_python(minutes_file, tmp_path, seconds):
-    exe = build(tmp_path, SCALP[1], InpDailyProfit="0", InpDailyLoss="50", InpTotalLoss="99")
+    exe = build(tmp_path, SCALP[1], InpDailyProfit="0", InpDailyLoss="50", InpTotalLoss="99", InpAllSignals="false")
     env = {"NOTES": "1", **({"M15": "1"} if seconds == 900 else {})}
     code, deals, _ = run(exe, minutes_file, names=["time", "exit", "side", "price", "lots", "pnl", "note"], **env)
     d = signs(BARS, seconds)
@@ -31,6 +31,26 @@ def test_same_trades_as_python(minutes_file, tmp_path, seconds):
         assert note == "dip: " + (" ".join(seen) or "none")
 
 
+def test_other_signals_do_not_touch_the_trend_trades(minutes_file, tmp_path):
+    off, on = ({**dict(InpDailyProfit="0", InpDailyLoss="50", InpTotalLoss="99"), "InpAllSignals": v} for v in ("false", "true"))
+    names = ["time", "exit", "side", "price", "lots", "pnl", "note"]
+    (tmp_path / "off").mkdir(), (tmp_path / "on").mkdir()
+    a = run(build(tmp_path / "off", SCALP[1], **off), minutes_file, names=names, NOTES="1")[1]
+    b = run(build(tmp_path / "on", SCALP[1], **on), minutes_file, names=names, NOTES="1")[1]
+    d = signs(BARS, 300)
+    d["other"] = np.where(d.lux != d.way, d.lux, 0)
+    py = simulate(M, d, "other", "move")
+    at = M["t"][np.searchsorted(M["utc"], py.entry_time)]
+    b = b[b.exit == 0]
+    first, second = b[b.note.str.startswith("dip:")], b[b.note.str.startswith("other:")]
+    assert list(first.time) == list(a[a.exit == 0].time) and list(first.price) == list(a[a.exit == 0].price)
+    both = pd.DataFrame({"t": at[at >= FIRST], "side": py.side[at >= FIRST], "entry": py.entry[at >= FIRST]}).merge(second, left_on="t", right_on="time")
+    assert len(second) > 40 and len(both) >= 0.95 * max(len(second), (at >= FIRST).sum())
+    assert (both.side_x == both.side_y).all() and (both.entry - both.price).abs().max() < 0.01
+    alone = run(tmp_path / "on" / "sim", minutes_file, names=names, NOTES="1", NETTING="1")[1]
+    assert alone[alone.exit == 0].note.str.startswith("dip:").all()                  # a netting account cannot hold both
+
+
 def test_locks(minutes_file, tmp_path):
     exe = build(tmp_path, SCALP[1])
     assert run(exe, minutes_file, demo=0, tester=0)[0] == 1                          # real account
@@ -40,6 +60,21 @@ def test_locks(minutes_file, tmp_path):
 
 
 def test_limits(minutes_file, tmp_path):
-    x = run(build(tmp_path, SCALP[1], InpTotalLoss="0.6", InpPerDay="1"), minutes_file)[1]
+    x = run(build(tmp_path, SCALP[1], InpTotalLoss="0.6", InpPerDay="1", InpAllSignals="false"), minutes_file)[1]
     assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993
     assert x[x.exit == 0].groupby(x.time // 86400).size().max() == 1
+
+
+def test_record_file(minutes_file, tmp_path):
+    env = {"RECORD": str(tmp_path / "record.csv")}
+    deals = run(build(tmp_path, SCALP[1], InpAutoAtStart="true", InpTotalLoss="99"), minutes_file, 1, 0, **env)[1]
+    x, ends = pd.read_csv(env["RECORD"]), deals[deals.exit == 1].reset_index()
+    assert len(ends) - 1 <= len(x) <= len(ends) and len(x) > 10
+    assert np.allclose(x["Result with costs"], ends.pnl[:len(x)], atol=0.01) and (x.Side == ends.side[:len(x)].map({1: "BUY", -1: "SELL"})).all()
+    assert set(x.Rule) == {"Trend", "Other"}
+    assert x["Why it closed"].notna().all() and x["Why it closed"].nunique() > 1
+
+
+def test_loss_limit_counts_both_rules(minutes_file, tmp_path):
+    x = run(build(tmp_path, SCALP[1], InpTotalLoss="0.6"), minutes_file)[1]
+    assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993                               # also with two trades open at once

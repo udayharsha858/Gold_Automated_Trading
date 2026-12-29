@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(not shutil.which("g++"), reason="needs g++")
 
 
 BOTS = {"1D": "GoldTrendDemo", "4h": "GoldTrendDemo4h"}
-SCALP = ("GoldScalpDemo", "GoldScalpDipDemo")
+SCALP = ("GoldScalpDemo", "GoldScalpDipDemo", "GoldScalpSl1Demo")
 
 
 def build(folder: Path, timeframe="1D", **inputs) -> Path:

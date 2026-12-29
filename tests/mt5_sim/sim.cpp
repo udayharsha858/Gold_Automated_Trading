@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -17,15 +18,18 @@ typedef unsigned long ulong;
 typedef long datetime;
 struct MqlRates { datetime time; double open, high, low, close; };
 struct MqlDateTime { int day_of_week; };
-struct Deal { long time, entry; double price, lots, profit; int side; long id, reason; string note; };
+struct Deal { long time, entry; double price, lots, profit; int side; long id, reason; string note; long magic; };
 
 std::vector<MqlRates> days;
 int today = 0;
 long nowT = 0;
 double bid = 0, ask = 0, balance = 0;
 bool demoAccount = true, testerMode = true;
-struct { bool on = false; int side; double level, sl, lots; } ord;
-struct { bool on = false; int side; double entry, sl, tp, lots; long time; } position;
+struct { bool on = false; int side; double level, sl, lots; bool limit = false; string note; long magic = 0; } ord;
+struct Position { int side; double entry, sl, tp, lots; long time, id, magic; };
+std::vector<Position> positions;
+Position position;          // the selected one
+long tradeMagic = 0;
 std::vector<Deal> deals;
 std::map<string, double> globals;
 const string _Symbol = "XAUUSD";
@@ -33,19 +37,20 @@ const int _Digits = 3;
 const double _Point = 0.001;
 const double OZ = 100;      // ounces in one lot
 
-enum ENUM_TIMEFRAMES { PERIOD_D1, PERIOD_H4, PERIOD_M5, PERIOD_M15, PERIOD_M30, PERIOD_H1 };
+enum ENUM_TIMEFRAMES { PERIOD_D1, PERIOD_H4, PERIOD_M5, PERIOD_M15, PERIOD_M30, PERIOD_H1, PERIOD_M1 };
 enum { ACCOUNT_COMPANY = 1000, ACCOUNT_SERVER, DEAL_PROFIT, DEAL_SWAP, DEAL_COMMISSION, MQL_TESTER, MQL_TRADE_ALLOWED, TERMINAL_TRADE_ALLOWED, ACCOUNT_TRADE_MODE, ACCOUNT_LOGIN,
        ACCOUNT_BALANCE, ACCOUNT_EQUITY, POSITION_TP, POSITION_VOLUME, POSITION_SWAP, ACCOUNT_MARGIN_FREE, SYMBOL_ASK, SYMBOL_BID, SYMBOL_TRADE_STOPS_LEVEL, SYMBOL_VOLUME_STEP,
        SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_TRADE_TICK_SIZE, POSITION_TYPE, POSITION_PRICE_OPEN, POSITION_SL,
-       POSITION_TIME, POSITION_SYMBOL, POSITION_MAGIC, ORDER_SYMBOL, ORDER_MAGIC, ORDER_TYPE, ORDER_PRICE_OPEN, ORDER_SL,
+       POSITION_TIME, POSITION_SYMBOL, POSITION_MAGIC, ORDER_SYMBOL, ORDER_MAGIC, ORDER_TYPE, ORDER_PRICE_OPEN, ORDER_SL, ORDER_VOLUME_CURRENT,
        DEAL_SYMBOL, DEAL_TIME, DEAL_MAGIC, DEAL_ENTRY, OBJ_BUTTON, OBJPROP_XDISTANCE, OBJPROP_YDISTANCE, OBJPROP_XSIZE,
        OBJPROP_YSIZE, OBJPROP_COLOR, OBJPROP_TEXT, OBJPROP_BGCOLOR, OBJPROP_STATE, clrWhite, clrGreen, clrFireBrick,
        CHARTEVENT_OBJECT_CLICK, DEAL_POSITION_ID, DEAL_REASON, DEAL_PRICE, POSITION_IDENTIFIER,
-       DEAL_REASON_SL, DEAL_REASON_TP, DEAL_REASON_EXPERT, DEAL_REASON_SO, DEAL_COMMENT };
+       DEAL_REASON_SL, DEAL_REASON_TP, DEAL_REASON_EXPERT, DEAL_REASON_SO, DEAL_COMMENT, ACCOUNT_MARGIN_MODE, ACCOUNT_MARGIN_MODE_RETAIL_HEDGING, DEAL_TYPE, DEAL_VOLUME };
+enum { DEAL_TYPE_BUY = 0, DEAL_TYPE_SELL = 1, FILE_READ = 1, FILE_WRITE = 2, FILE_TXT = 4, FILE_ANSI = 8, INVALID_HANDLE = -1 };
 long positionId = 0;
 enum { ACCOUNT_TRADE_MODE_DEMO = 0, POSITION_TYPE_BUY = 0, POSITION_TYPE_SELL = 1, DEAL_ENTRY_IN = 0, DEAL_ENTRY_OUT = 1 };
 enum { INIT_SUCCEEDED = 0, INIT_FAILED = 1, INIT_PARAMETERS_INCORRECT = 2, ORDER_TIME_GTC = 0 };
-enum ENUM_ORDER_TYPE { ORDER_TYPE_BUY = 0, ORDER_TYPE_SELL = 1, ORDER_TYPE_BUY_STOP = 4, ORDER_TYPE_SELL_STOP = 5 };
+enum ENUM_ORDER_TYPE { ORDER_TYPE_BUY = 0, ORDER_TYPE_SELL = 1, ORDER_TYPE_BUY_LIMIT = 2, ORDER_TYPE_SELL_LIMIT = 3, ORDER_TYPE_BUY_STOP = 4, ORDER_TYPE_SELL_STOP = 5 };
 extern long InpMagic;
 
 double MathMax(double a, double b) { return std::max(a, b); }
@@ -64,6 +69,14 @@ template <class... A> string StringFormat(const char *f, const A &...a) { char b
 template <class... A> void Print(const A &...a) { (std::cerr << ... << a) << "\n"; }
 template <class... A> void Alert(const A &...a) { std::cerr << "ALERT "; (std::cerr << ... << a) << "\n"; }
 template <class... A> void Comment(const A &...) {}
+FILE *record = nullptr;      // the file named in RECORD stands in for MQL5/Files
+int FileOpen(const string &, int) { const char *p = getenv("RECORD"); record = p ? fopen(p, "a+") : nullptr; return record ? 1 : INVALID_HANDLE; }
+void FileSeek(int, long, int) { fseek(record, 0, SEEK_END); }
+long FileSize(int) { fseek(record, 0, SEEK_END); return ftell(record); }
+void FileWriteString(int, const string &s) { fputs(s.c_str(), record); }
+void FileClose(int) { fclose(record); }
+void StringReplace(string &s, const string &a, const string &b) { for (size_t i = 0; (i = s.find(a, i)) != string::npos; i += b.size()) s.replace(i, a.size(), b); }
+string TimeToString(datetime t) { char b[32]; time_t x = t; strftime(b, 32, "%Y.%m.%d %H:%M", gmtime(&x)); return b; }
 void SendNotification(const string &) {}
 void EventSetTimer(int) {}
 void EventKillTimer() {}
@@ -78,10 +91,11 @@ void GlobalVariableSet(const string &n, double v) { globals[n] = v; }
 double GlobalVariableGet(const string &n) { return globals[n]; }
 long MQLInfoInteger(int p) { return p == MQL_TESTER ? testerMode : 1; }
 long TerminalInfoInteger(int) { return 1; }
-long AccountInfoInteger(int p) { return p == ACCOUNT_TRADE_MODE ? (demoAccount ? 0 : 2) : 1; }
+long AccountInfoInteger(int p) { return p == ACCOUNT_MARGIN_MODE ? (getenv("NETTING") ? 0 : ACCOUNT_MARGIN_MODE_RETAIL_HEDGING) : p == ACCOUNT_TRADE_MODE ? (demoAccount ? 0 : 2) : 1; }
 double AccountInfoDouble(int p) {
-    if (p != ACCOUNT_EQUITY || !position.on) return balance;
-    return balance + ((position.side > 0 ? bid : ask) - position.entry) * position.side * position.lots * OZ;
+    double v = balance;
+    if (p == ACCOUNT_EQUITY) for (auto &q : positions) v += ((q.side > 0 ? bid : ask) - q.entry) * q.side * q.lots * OZ;
+    return v;
 }
 datetime TimeCurrent() { return nowT; }
 void TimeToStruct(datetime t, MqlDateTime &m) { m.day_of_week = (t / 86400 + 4) % 7; }
@@ -95,10 +109,10 @@ int iBarShift(const string &, int, datetime t) { int i = today; while (i > 0 && 
 ENUM_TIMEFRAMES _Period = PERIOD_M5;
 string company = "Test";
 string AccountInfoString(int) { return company; }
-int PeriodSeconds(ENUM_TIMEFRAMES p) { return p == PERIOD_D1 ? 86400 : p == PERIOD_H4 ? 14400 : p == PERIOD_H1 ? 3600 : p == PERIOD_M30 ? 1800 : p == PERIOD_M15 ? 900 : 300; }
+int PeriodSeconds(ENUM_TIMEFRAMES p) { return p == PERIOD_D1 ? 86400 : p == PERIOD_H4 ? 14400 : p == PERIOD_H1 ? 3600 : p == PERIOD_M30 ? 1800 : p == PERIOD_M15 ? 900 : p == PERIOD_M1 ? 60 : 300; }
 std::map<int, std::vector<MqlRates>> built;
 void grow(const MqlRates &b) {
-    for (auto p : {PERIOD_D1, PERIOD_H1, PERIOD_M30, PERIOD_M15, PERIOD_M5}) {
+    for (auto p : {PERIOD_D1, PERIOD_H1, PERIOD_M30, PERIOD_M15, PERIOD_M5, PERIOD_M1}) {
         auto &v = built[p]; long t = b.time / PeriodSeconds(p) * PeriodSeconds(p);
         if (v.empty() || v.back().time != t) v.push_back({t, b.open, b.open, b.open, b.open});
         auto &x = v.back(); x.high = std::max(x.high, b.high); x.low = std::min(x.low, b.low); x.close = b.close;
@@ -124,11 +138,11 @@ bool OrderCalcProfit(ENUM_ORDER_TYPE t, const string &, double lots, double a, d
     out = (b - a) * (t == ORDER_TYPE_BUY ? 1 : -1) * lots * OZ; return true;
 }
 bool OrderCalcMargin(ENUM_ORDER_TYPE, const string &, double lots, double p, double &out) { out = lots * OZ * p / 100; return true; }
-int PositionsTotal() { return position.on; }
-ulong PositionGetTicket(int) { return 7; }
-bool PositionSelectByTicket(ulong) { return position.on; }
+int PositionsTotal() { return positions.size(); }
+ulong PositionGetTicket(int i) { position = positions[i]; return position.id; }
+bool PositionSelectByTicket(ulong t) { for (auto &q : positions) if (q.id == (long)t) { position = q; return true; } return false; }
 string PositionGetString(int) { return _Symbol; }
-long PositionGetInteger(int p) { return p == POSITION_TYPE ? (position.side > 0 ? 0 : 1) : p == POSITION_TIME ? position.time : p == POSITION_IDENTIFIER ? positionId : InpMagic; }
+long PositionGetInteger(int p) { return p == POSITION_TYPE ? (position.side > 0 ? 0 : 1) : p == POSITION_TIME ? position.time : p == POSITION_IDENTIFIER ? position.id : position.magic; }
 double PositionGetDouble(int p) {
     return p == POSITION_SL ? position.sl : p == POSITION_TP ? position.tp : p == POSITION_VOLUME ? position.lots : p == POSITION_SWAP ? 0 : position.entry;
 }
@@ -136,39 +150,45 @@ int OrdersTotal() { return ord.on; }
 ulong OrderGetTicket(int) { return 9; }
 bool OrderSelect(ulong) { return ord.on; }
 string OrderGetString(int) { return _Symbol; }
-long OrderGetInteger(int p) { return p == ORDER_TYPE ? (ord.side > 0 ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP) : InpMagic; }
-double OrderGetDouble(int p) { return p == ORDER_SL ? ord.sl : ord.level; }
+long OrderGetInteger(int p) { return p == ORDER_TYPE && ord.limit ? (ord.side > 0 ? ORDER_TYPE_BUY_LIMIT : ORDER_TYPE_SELL_LIMIT) : p == ORDER_TYPE ? (ord.side > 0 ? ORDER_TYPE_BUY_STOP : ORDER_TYPE_SELL_STOP) : ord.magic; }
+double OrderGetDouble(int p) { return p == ORDER_VOLUME_CURRENT ? ord.lots : p == ORDER_SL ? ord.sl : ord.level; }
 bool HistorySelect(datetime, datetime) { return true; }
 int HistoryDealsTotal() { return deals.size(); }
 ulong HistoryDealGetTicket(int i) { return i + 1; }
 string HistoryDealGetString(ulong t, int p) { return p == DEAL_COMMENT ? deals[t - 1].note : _Symbol; }
-long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1].time : p == DEAL_ENTRY ? deals[t - 1].entry : p == DEAL_POSITION_ID ? deals[t - 1].id : p == DEAL_REASON ? deals[t - 1].reason : InpMagic; }
+long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1].time : p == DEAL_ENTRY ? deals[t - 1].entry : p == DEAL_POSITION_ID ? deals[t - 1].id : p == DEAL_REASON ? deals[t - 1].reason : p == DEAL_TYPE ? (deals[t - 1].side * (deals[t - 1].entry ? -1 : 1) > 0 ? DEAL_TYPE_BUY : DEAL_TYPE_SELL) : deals[t - 1].magic; }
 
-double HistoryDealGetDouble(ulong t, int p) { return p == DEAL_PROFIT ? deals[t - 1].profit : p == DEAL_PRICE ? deals[t - 1].price : 0; }
+double HistoryDealGetDouble(ulong t, int p) { return p == DEAL_PROFIT ? deals[t - 1].profit : p == DEAL_PRICE ? deals[t - 1].price : p == DEAL_VOLUME ? deals[t - 1].lots : 0; }
 
-void openAt(int side, double price, double sl, double lots, const string &note = "") {
-    position.on = true; position.side = side; position.entry = price; position.sl = sl; position.tp = 0; position.lots = lots; position.time = nowT;
-    deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side, ++positionId, 0, note});
+void openAt(int side, double price, double sl, double lots, const string &note, long magic) {
+    positions.push_back({side, price, sl, 0, lots, nowT, ++positionId, magic});
+    deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side, positionId, 0, note, magic});
 }
-void closeAt(double price, long reason) {
-    double profit = (price - position.entry) * position.side * position.lots * OZ;
-    balance += profit; position.on = false;
-    deals.push_back({nowT, DEAL_ENTRY_OUT, price, position.lots, profit, position.side, positionId, reason, ""});
+void closeAt(size_t i, double price, long reason) {
+    Position q = positions[i];
+    double profit = (price - q.entry) * q.side * q.lots * OZ;
+    balance += profit; positions.erase(positions.begin() + i);
+    deals.push_back({nowT, DEAL_ENTRY_OUT, price, q.lots, profit, q.side, q.id, reason, "", q.magic});
 }
 struct CTrade {
-    void SetExpertMagicNumber(ulong) {}
+    void SetExpertMagicNumber(ulong m) { tradeMagic = m; }
     void SetTypeFillingBySymbol(const string &) {}
     string ResultRetcodeDescription() { return "simulated refusal"; }
-    bool put(int s, double lots, double level, double sl) { ord.on = true; ord.side = s; ord.level = level; ord.sl = sl; ord.lots = lots; return true; }
+    bool put(int s, double lots, double level, double sl) { ord.on = true; ord.side = s; ord.level = level; ord.sl = sl; ord.lots = lots; ord.limit = false; ord.note = ""; ord.magic = tradeMagic; return true; }
+    bool rest(int s, double lots, double level, double sl, const string &note) { put(s, lots, level, sl); ord.limit = true; ord.note = note; return true; }
+    bool BuyLimit(double l, double p, const string &, double sl, double, int, int, const string &note) { return p < ask && rest(1, l, p, sl, note); }
+    bool SellLimit(double l, double p, const string &, double sl, double, int, int, const string &note) { return p > bid && rest(-1, l, p, sl, note); }
     bool BuyStop(double l, double p, const string &, double sl, double, int, int, const char *) { return p > ask && put(1, l, p, sl); }
     bool SellStop(double l, double p, const string &, double sl, double, int, int, const char *) { return p < bid && put(-1, l, p, sl); }
-    bool Buy(double l, const string &, double, double sl, double, const string &note) { openAt(1, ask, sl, l, note); return true; }
-    bool Sell(double l, const string &, double, double sl, double, const string &note) { openAt(-1, bid, sl, l, note); return true; }
+    bool Buy(double l, const string &, double, double sl, double, const string &note) { openAt(1, ask, sl, l, note, tradeMagic); return true; }
+    bool Sell(double l, const string &, double, double sl, double, const string &note) { openAt(-1, bid, sl, l, note, tradeMagic); return true; }
     bool OrderDelete(ulong) { ord.on = false; return true; }
-    bool PositionClose(ulong) { closeAt(position.side > 0 ? bid : ask, DEAL_REASON_EXPERT); return true; }
-    bool PositionModify(ulong, double sl, double tp) {
-        if ((sl - position.sl) * position.side < 0) { std::cerr << "stop moved backwards\n"; exit(3); }
-        position.sl = sl; position.tp = tp; return true;
+    int find(ulong t) { for (size_t i = 0; i < positions.size(); i++) if (positions[i].id == (long)t) return i; std::cerr << "no such position\n"; exit(3); }
+    bool PositionClose(ulong t) { int i = find(t); closeAt(i, positions[i].side > 0 ? bid : ask, DEAL_REASON_EXPERT); return true; }
+    bool PositionModify(ulong t, double sl, double tp) {
+        auto &q = positions[find(t)];
+        if ((sl - q.sl) * q.side < 0) { std::cerr << "stop moved backwards\n"; exit(3); }
+        q.sl = sl; q.tp = tp; return true;
     }
 };
 
@@ -179,12 +199,13 @@ void tick(double price, double spread, bool gap) {
     bid = price; ask = price + spread;
     if (ord.on) {
         double p = ord.side > 0 ? ask : bid;
-        if ((p - ord.level) * ord.side >= 0) { ord.on = false; openAt(ord.side, gap ? p : ord.level, ord.sl, ord.lots); }
+        if ((p - ord.level) * ord.side * (ord.limit ? -1 : 1) >= 0) { ord.on = false; openAt(ord.side, gap ? p : ord.level, ord.sl, ord.lots, ord.note, ord.magic); }
     }
-    if (position.on) {
-        double p = position.side > 0 ? bid : ask;
-        if ((p - position.sl) * position.side <= 0) closeAt(gap ? p : position.sl, DEAL_REASON_SL);
-        else if (position.tp > 0 && (p - position.tp) * position.side >= 0) closeAt(gap ? p : position.tp, DEAL_REASON_TP);
+    for (size_t i = positions.size(); i-- > 0;) {
+        Position q = positions[i];
+        double p = q.side > 0 ? bid : ask;
+        if ((p - q.sl) * q.side <= 0) closeAt(i, gap ? p : q.sl, DEAL_REASON_SL);
+        else if (q.tp > 0 && (p - q.tp) * q.side >= 0) closeAt(i, gap ? p : q.tp, DEAL_REASON_TP);
     }
 }
 
