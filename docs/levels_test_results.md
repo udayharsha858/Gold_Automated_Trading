@@ -56,3 +56,9 @@ The +4.6% comes from 131 trades. Our version of the same rule over 2009-2026 has
 | 28 Dec 7:00 AM BUY | 3621.2 | 3612.1 | 3602.9 | 3630.4 | SL1 at 7:15 AM, past SL2 at 8:00 AM |
 | 29 Dec 12:45 AM SELL | 3593.0 | 3602.4 | 3611.8 | 3583.6 | SL1 at 4:55 AM, past SL2 at 6:30 AM |
 | 29 Dec 2:45 PM BUY | 3613.0 | 3604.0 | 3594.9 | 3622.0 | SL1 at 3:50 PM, past SL2 at 4:00 PM |
+
+## Our levels against LuxAlgo's on Uday's chart
+
+D = 2.5 x ATR(200) at the signal candle. For the same candle our distance to SL1 differs from LuxAlgo's by $0.00 at the median and at most $0.05 on 5m (443 signals) and $0.09 on 15m
+(483 signals). Typical D is $12 on 5m and $20 on 15m. The signals differ more: ours comes on the same candle for 197 of 443 (5m) and 219 of 483 (15m), and within two candles for 279 and
+324. When the candle differs, so do all four levels.

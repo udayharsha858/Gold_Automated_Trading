@@ -44,20 +44,47 @@ together. **Demo only, no edge proven:** at BrightFunded costs and 0.25% risk th
 Tested in the simulated MT5 (`tests/test_mt5_scalp.py`). On real 2009-2026 prices without costs, 1,784 of Python's 1,803 trades on 5m and
 1,756 of 1,762 on 15m open in the same minute, side and price; the rest are around gaps in the price data. Not compiled in MetaEditor yet.
 
-# GoldScalpDipDemo.mq5 (5m, with the 30m and 1h trend)
+# One week demo test: GoldScalpDipDemo.mq5 (5m) and GoldScalpSl1Demo.mq5 (15m)
 
-The current scalping demo. Same rules as `tradingview/gold_scalp_dip.pine` and the `dip` entry with the `move` exit in `goldbot/luxlayout.py`; change all
-three together. **Demo only, no edge proven:** profit factor 0.74 over 2009-2026 and 1.05 in 2024-2026 at BrightFunded costs on 5m
-(`docs/luxalgo_layout_test_results.md`). 15m also runs but did worse (0.75 and 0.83).
+Three rules, each with its own bot id, one trade at a time and 0.25% risk. **Demo only, none is proven.** Expected from our test at BrightFunded costs, 2024-2026:
 
-- **Entry:** 30m and 1h agree, and a candle closes 1.17 ATR against them from its 7-candle average. 03:00-12:00 New York, about one or two trades a day.
-- **Exit:** no fixed target. In profit it closes at a candle close where movement is weak. The stop is 2.5 x ATR(200) and moves to the entry plus costs
-  once the profit is as big as the stop. Closed at 16:30 New York.
-- **Hold time:** the bot closes nothing before 60 seconds; the stop loss at the broker still can.
-- **Signs:** equal highs/lows sweep, CHoCH and trend line break in the last 24 candles are written in the order's comment (`dip: sweep choch line` or
-  `dip: none`), so MT5's history keeps them. The chart text counts wins with and without signs. They do not change the trades.
-- Demo lock, "bright" accounts signals only, AUTO starting OFF, loss limits and broker clock check are the same as for `GoldScalpDemo.mq5`.
-- Run only one bot on an account.
+| Rule | Bot, chart | Trades a week: usual (range) | Won | Profit factor 2024-2026 | 2009-2026 |
+|---|---|---|---|---|---|
+| Trend | Dip, 5m | 6 (4 to 10) | 52% | 1.05 | 0.74 |
+| Other | Dip, 5m | 15 (11 to 19) | 49% | 0.89 | 0.72 |
+| SL1 touch | Sl1, 15m | 5 (3 to 7) | 26% | 0.89 | 0.86 |
+| All together | | 27 (20 to 32) | 46% | 0.93 | 0.75 |
 
-Tested in the simulated MT5 (`tests/test_mt5_dip.py`). On real prices without costs, from four half-years between 2010 and 2026, all 756 Python trades open in
-the same minute, side and price, with one extra; 96 to 100% close at about the same price. Not compiled in MetaEditor yet.
+Eight of ten weeks ended between -2.5% and +1.6%, and 43% of weeks made money, so one week shows whether the bots work, not whether the rules earn.
+
+## Set up on a Mac
+
+1. Install MetaTrader 5 from metatrader5.com and log in to a **demo** account of the hedging type. Bots do not run on accounts whose company or server name has "bright".
+2. File > Open Data Folder, then MQL5 > Experts. Copy both `.mq5` files there.
+3. Open MetaEditor (F4), open each file and press Compile (F7). It must say 0 errors.
+4. Open two gold charts, one 5m and one 15m. Drag `GoldScalpDipDemo` to the 5m chart and `GoldScalpSl1Demo` to the 15m chart, and allow algo trading in the window that opens.
+5. Turn on Algo Trading at the top, then press the AUTO button on each chart. It starts OFF every time MT5 starts.
+6. The Mac must stay awake with MT5 open. Open trades keep their stop loss at the broker, but nothing else happens while MT5 is closed.
+
+To see fewer trades, set `InpAllSignals` to false in the Dip bot's settings (F7 on the chart). That switches the Other rule off.
+
+## Results
+
+- The text on each chart shows won trades and total for each rule, and why the last trade closed.
+- File > Open Data Folder > MQL5 > Files has `GoldScalpDipDemo_trades.csv` and `GoldScalpSl1Demo_trades.csv`: one line for each closed trade with its rule, prices, result, note at entry
+  and close reason. They open in Numbers or Excel.
+- MT5's own report: Toolbox > History, right click, Report.
+
+## The rules
+
+- **Dip bot:** a 5m candle closes 1.17 ATR from its 7-candle average. With the 30m and 1h trend it is a Trend trade, otherwise an Other trade. 03:00-12:00 New York, five trades a day
+  for each rule. No fixed target: in profit it closes when movement is weak. Stop 2.5 x ATR(200), moved to the entry plus costs once the profit is as big as the stop. Closed at 16:30
+  New York. The note keeps the signs seen: `sweep`, `choch`, `line` or `none`. The clock line on the chart must show the right New York time, otherwise change `InpServerAhead`.
+- **Sl1 bot:** the same signal on 15m, any time of day. D = 2.5 x ATR(200), fixed when the signal candle closes. A limit order waits at SL1 (1 D), the stop is at 2.1 D, just beyond SL2,
+  and profit is taken at TP2. The order is cancelled if TP1 comes first. Order and trade end after five trading days, so a trade can stay open overnight and over a weekend. The note says
+  whether the 30m and 1h trend was with or against it.
+- No rule takes profit before 60 seconds; a stop loss at the broker can close a trade sooner.
+- A new trade is refused if the day could then lose 3% or the account 6%. Closed trades and the open risk of every trade on the account count, whichever bot opened them. The day also ends at +3%.
+
+Tested in the simulated MT5 (`tests/test_mt5_dip.py`, `tests/test_mt5_sl1.py`). On real prices without costs from four half-years, the Trend rule matched all 756 Python trades, and the SL1
+rule 480 of 493; the Other rule was checked on made-up prices only. Not compiled in MetaEditor yet.
