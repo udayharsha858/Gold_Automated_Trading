@@ -23,16 +23,20 @@ Both were run in PineTS, an open-source Pine runner, on the HistData prices used
 TradingView first refused the trend script over a date format, now fixed. The trend script then
 compiled there; its later display changes and the breakout script have only run in PineTS.
 
-## The dashboard
+## The dashboard and the marks
 
-It sits at the bottom of the chart: what to do now, entry price, stop loss, the last trade and the next step. A
-strategy runs only when a candle closes, so a trade filled inside a candle shows there after that candle closes. An
-order already placed at the broker fills by itself.
+By default the dashboard has four items: what to do now, entry, stop loss, and the last trade with why it closed. Charts that
+failed our tests (30 minutes and below) say CAUTION instead of a buy or sell instruction. Point at a BUY, SELL or EXIT mark to
+see its price, result and close reason.
 
-`gold_trend_auto.pine` also closes the day at +3%. The dashboard shows that price under EXIT.
+Script settings, under Display: marks, number of past trades, prices on marks, opacity, lines, current prices, close reasons, and
+the dashboard's details, position, size and background. They do not change the trades.
 
-The last trade also says why it closed, on the dashboard and on its label: stop loss hit, moved stop hit, day profit limit
-reached, and in the breakout script target reached, stop at entry hit or end of session.
+TradingView adds its own arrows and size numbers, and a script cannot turn those off. In the script's settings, Style tab, untick
+"Trades on chart", or only "Quantity".
+
+A strategy runs only when a candle closes, so a trade filled inside a candle shows there after that candle closes. An order already
+placed at the broker fills by itself. `gold_trend_auto.pine` also closes the day at +3%; that price is in the full details.
 
 ## If the drawings do not move with the candles
 
