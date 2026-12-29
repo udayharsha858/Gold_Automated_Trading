@@ -20,7 +20,7 @@ def test_signs_agree():
 
 
 def test_line_break():
-    h = np.r_[1:8, 20, 7:1:-1, 2:7, 14, 6:1:-1, np.full(20, 2)].astype(float)      # swing highs 20 at 7 and 14 at 19: down 0.5 a candle
+    h = np.r_[1:8, 20, 7:1:-1, 2:7, 14, 6:1:-1, np.linspace(2, 3, 20)].astype(float)      # swing highs 20 at 7 and 14 at 19: down 0.5 a candle
     c = np.full(len(h), 1.0)
     c[30] = 8.4                                                                       # the line is at 8.5 here
     c[31] = 8.1                                                                       # and at 8.0 here
