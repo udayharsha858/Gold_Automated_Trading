@@ -13,10 +13,10 @@ from .points import load_m1
 from .scalp_v2 import CHARTS, PERIODS
 
 ENTRIES, EXITS = ("plain", "di", "cross", "cross_di"), ("tp1", "tp2", "trend")
-LEVEL, NEAR = 22, 0.5
+LEVEL, NEAR = 22, 0.5      # the demo uses level 25, picked by Uday from docs/sl1_filter_analysis.md
 
 
-def lines(d: pd.DataFrame, n: int = 14) -> pd.DataFrame:
+def lines(d: pd.DataFrame, n: int = 14, level: float = LEVEL) -> pd.DataFrame:
     """The side that ADX and the DI lines support, and RSI crosses of its average, as on Uday's layout."""
     up, down = d.high.diff(), -d.low.diff()
     before = d.close.shift()
@@ -27,7 +27,7 @@ def lines(d: pd.DataFrame, n: int = 14) -> pd.DataFrame:
     r = pd.Series(rsi(d.close), index=d.index)
     over = np.sign(r - r.rolling(n).mean()).fillna(0)
     crossed = np.where((over > 0) & (over.shift() <= 0), 1, np.where((over < 0) & (over.shift() >= 0), -1, 0))
-    return d.assign(plus=plus, minus=minus, adx=adx, rsi=r, support=np.where(adx >= LEVEL, np.sign(plus - minus), 0).astype(int), cross=crossed)
+    return d.assign(plus=plus, minus=minus, adx=adx, rsi=r, support=np.where(adx >= level, np.sign(plus - minus), 0).astype(int), cross=crossed)
 
 
 def one(m: dict, d: dict, i: int, s: int, j: int, last: int, entry: str, exit_: str):

@@ -15,7 +15,7 @@ OPEN = {"InpDailyProfit": "0", "InpDailyLoss": "50", "InpTotalLoss": "99"}
 @pytest.mark.parametrize("entry", ("di", "plain"))
 def test_same_trades_as_python(minutes_file, tmp_path, entry):
     code, deals, _ = run(build(tmp_path, SCALP[2], **OPEN, InpUseDi="true" if entry == "di" else "false"), minutes_file, names=["time", "exit", "side", "price", "lots", "pnl", "note"], M15="1", NOTES="1")
-    d = lines(features(BARS, 900))
+    d = lines(features(BARS, 900), level=25)
     py = simulate(M, d, entry, "tp2")
     at = M["t"][np.searchsorted(M["utc"], py.entry_time)]
     py = py[at >= FIRST].assign(t=at[at >= FIRST])

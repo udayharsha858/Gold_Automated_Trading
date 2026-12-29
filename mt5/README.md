@@ -52,10 +52,10 @@ Three rules, each with its own bot id, one trade at a time and 0.25% risk. **Dem
 |---|---|---|---|---|---|
 | Trend | Dip, 5m | 6 (4 to 10) | 52% | 1.05 | 0.74 |
 | Other | Dip, 5m | 15 (11 to 19) | 49% | 0.89 | 0.72 |
-| SL1 touch, ADX and DI filter | Sl1, 15m | 2 (1 to 4) | 27% | 0.97 | 0.93 |
-| All together | | 24 (18 to 29) | 48% | 0.94 | 0.75 |
+| SL1 touch, ADX and DI filter | Sl1, 15m | 3 (1 to 4) | 30% | 1.12 | 0.93 |
+| All together | | 25 (19 to 30) | 48% | 0.96 | 0.75 |
 
-Eight of ten weeks ended between -2.2% and +1.9%, and 43% of weeks made money, so one week shows whether the bots work, not whether the rules earn.
+Eight of ten weeks ended between -2.1% and +2.0%, and 44% of weeks made money, so one week shows whether the bots work, not whether the rules earn.
 
 ## Set up on a Mac
 
@@ -82,11 +82,11 @@ To see fewer trades, set `InpAllSignals` to false in the Dip bot's settings (F7 
   New York. The note keeps the signs seen: `sweep`, `choch`, `line` or `none`. The clock line on the chart must show the right New York time, otherwise change `InpServerAhead`.
 - **Sl1 bot:** the same signal on 15m, any time of day. D = 2.5 x ATR(200), fixed when the signal candle closes. A limit order waits at SL1 (1 D), the stop is at 2.1 D, just beyond SL2,
   and profit is taken at TP2. The order is cancelled if TP1 comes first.
-  While ADX(14) is 22 or more and the DI lines point against the trade in the last finished candle, no order waits; if price touches SL1 then, the signal is dropped. Set `InpUseDi` to
+  While ADX(14) is 25 or more (Uday chose 25 over 22, `docs/sl1_filter_analysis.md`) and the DI lines point against the trade in the last finished candle, no order waits; if price touches SL1 then, the signal is dropped. Set `InpUseDi` to
   false for the plain rule (about 5 trades a week, `docs/sl1_filter_test_results.md`). With AUTO off, the bot shows each signal once and does not follow it. Order and trade end after five trading days, so a trade can stay open overnight and over a weekend. The note says
   whether the 30m and 1h trend was with or against it.
 - No rule takes profit before 60 seconds; a stop loss at the broker can close a trade sooner.
 - A new trade is refused if the day could then lose 3% or the account 6%. Closed trades and the open risk of every trade on the account count, whichever bot opened them. The day also ends at +3%.
 
 Tested in the simulated MT5 (`tests/test_mt5_dip.py`, `tests/test_mt5_sl1.py`). On real prices without costs from four half-years, the Trend rule matched all 756 Python trades, and the SL1
-rule 210 of 217; the Other rule was checked on made-up prices only. Not compiled in MetaEditor yet.
+rule 265 of 276; the Other rule was checked on made-up prices only. Not compiled in MetaEditor yet.

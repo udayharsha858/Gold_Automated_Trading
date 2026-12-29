@@ -4,7 +4,7 @@
 // Signal: a candle closes 1.17 ATR(14) away from the 7-candle EMA. Far below is a buy signal, far above a sell signal.
 // Levels: D = 2.5 x ATR(200) at the signal. SL1 and TP1 are 1 D from the signal's close, SL2 and TP2 are 2 D.
 // Entry: wait until price touches SL1. The wait ends if TP1 comes first, or after five trading days. One signal at a time.
-// Filter: no trade if, when price touches SL1, the DI lines point against the trade and ADX(14) was 22 or more in the last finished candle.
+// Filter: no trade if, when price touches SL1, the DI lines point against the trade and ADX(14) was 25 or more in the last finished candle.
 //   That signal is then dropped. "ADX and DI for v4" on Uday's chart shows the same values.
 // Exit: stop loss 2.1 D from the signal, just beyond SL2. Profit at TP2. After five trading days it closes at the market.
 //   Only the stop loss can close a trade before its first candle ends.
@@ -79,7 +79,7 @@ levelAtr    = input.float(2.5, "Distance from the signal to SL1 (x ATR 200)", mi
 stopAt      = input.float(2.1, "Stop loss (x that distance, SL2 is 2)", minval = 1.1, step = 0.05, group = RULES, display = display.none)
 withTrend   = input.bool(false, "Only signals with the 30m and 1h trend", group = RULES, tooltip = "About one trade in three days instead of one a day.", display = display.none)
 useDi       = input.bool(true, "Skip when ADX and DI are against the trade", group = RULES, tooltip = "Off gives the plain SL1 rule, which did worse in our test.", display = display.none)
-adxLevel    = input.float(22, "ADX level", minval = 0, step = 1, group = RULES, display = display.none)
+adxLevel    = input.float(25, "ADX level", minval = 0, step = 1, group = RULES, display = display.none)
 allowShort  = input.bool(true, "Allow sell trades", group = RULES, display = display.none)
 dayProfit   = input.float(3.0, "Close the day at this profit (% of equity, 0 = off)", minval = 0, step = 0.5, group = RULES, display = display.none)
 MOST = 460     // candles of 15m in five trading days
@@ -408,7 +408,7 @@ if lastRun and showPanel
     add(dOpen, "Open trade", pos == 0 ? "-" : signed(strategy.openprofit / (strategy.equity - strategy.openprofit) * 100), pos == 0 ? INK : strategy.openprofit > 0 ? buyColor : sellColor)
     add(dDay, "Today", signed((strategy.equity / todayStart - 1) * 100) + (dayProfit > 0 ? " (limit +" + str.tostring(dayProfit) + "%)" : ""), INK)
     add((dRisk or tooBig) and usable, "Lot size", na(lots) ? "-" : tooBig ? "TOO BIG: 0.01 lot risks\n" + str.tostring(lotRisk / accountSize * 100, "0.0") + "%, your limit is " + str.tostring(riskPct) + "%" : str.tostring(lots, "0.00") + " (risk $" + str.tostring(lots * 100 * lotRisk, "#,##0") + ")", tooBig ? warnColor : INK)
-    add(dTest, "Our test 2009-2026, 15m", useDi ? "lost, profit factor 0.93\n2024-2026: 0.97" : "lost, profit factor 0.86\n2024-2026: 0.89", warnColor)
+    add(dTest, "Our test 2009-2026, 15m", useDi ? "lost, profit factor 0.93\n2024-2026: 1.12" : "lost, profit factor 0.86\n2024-2026: 0.89", warnColor)
     add(true, "Status", "DEMO ONLY, not proven", warnColor)
     count = array.size(titles)
     if count > 0

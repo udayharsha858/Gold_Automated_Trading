@@ -16,7 +16,7 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.10"
+#property version   "1.11"
 
 #include <Trade/Trade.mqh>
 
@@ -29,7 +29,7 @@ input double InpStretch       = 1.17;   // Signal: distance from the 7-candle av
 input double InpLevelAtr      = 2.5;    // D, the distance from the signal to SL1 (x ATR 200)
 input double InpStopAt        = 2.1;    // Stop loss (x D, SL2 is 2)
 input bool   InpUseDi         = true;   // No trade when ADX and the DI lines are against it at SL1
-input double InpAdxLevel      = 22.0;   // ADX level from which the DI lines count
+input double InpAdxLevel      = 25.0;   // ADX level from which the DI lines count
 input bool   InpWithTrend     = false;  // Only signals with the 30m and 1h trend
 input int    InpMostCandles   = 460;    // Give up after this many 15m candles (460 = five trading days)
 input int    InpHoldSeconds   = 60;     // No profit taking before this many seconds

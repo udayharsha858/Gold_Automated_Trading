@@ -1,5 +1,7 @@
 # Where the ADX and DI filter misses profit
 
+**Uday chose level 25 for the demo on 29 Dec 2026.** "Now" below means level 22, used until then.
+
 Uday asked (29 Dec 2026) for a looser filter and first an analysis. This explores data already used for tests, so nothing here is proven. 14 more tries (levels and the rising rule).
 Run: `python -m goldbot.filter_analysis`. Plain SL1 rule, 15m, out at TP2, BrightFunded costs, 0.25% risk, 2009-2026: 4,284 trades, 1,130 won, PF 0.86.
 ADX and DI are those of the last candle finished before SL1 was touched. The present filter skips a trade when ADX is 22 or more and the DI lines are against it.
