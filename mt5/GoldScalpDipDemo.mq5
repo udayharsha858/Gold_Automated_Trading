@@ -1,0 +1,815 @@
+//+------------------------------------------------------------------+
+//| GoldScalpDipDemo.mq5                                             |
+//| Gold scalping on 5m (or 15m) with the 30m and 1h trend.          |
+//| Same rules as the "dip" entry with the "move" exit in            |
+//| goldbot/luxlayout.py and tradingview/gold_scalp_dip.pine.        |
+//|                                                                  |
+//| DEMO ACCOUNTS ONLY. No profitable edge has been proven.          |
+//| A prop firm's evaluation account can look like a demo account to |
+//| MT5, so accounts with "bright" in their name get signals only.   |
+//| Never put passwords here.                                        |
+//+------------------------------------------------------------------+
+#property copyright "Gold Automated Trading"
+#property version   "1.00"
+
+#include <Trade/Trade.mqh>
+
+input double InpRiskPercent   = 0.25;   // Risk per trade (% of balance), at most 1
+input double InpExtraCost     = 0.28;   // Commission and slippage per ounce, for the lot size ($)
+input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
+input double InpDailyLoss     = 3.0;    // No new trade if the day could lose this much (%)
+input double InpTotalLoss     = 6.0;    // No new trade if the account could lose this much from its start (%)
+input double InpStretch       = 1.17;   // Entry: distance from the 7-candle average (ATR 14)
+input double InpStopAtr       = 2.5;    // Stop loss (x ATR 200)
+input double InpCover         = 0.50;   // Profit per ounce that pays for the costs of a trade ($)
+input int    InpPerDay        = 5;      // Most trades a day
+input int    InpHoldSeconds   = 60;     // No rule exit or day target before this many seconds
+input int    InpServerAhead   = 7;      // Hours the broker's clock is ahead of New York
+input bool   InpAutoAtStart   = false;  // Start with auto trading ON
+input bool   InpResetSafety   = false;  // Count the total loss from today's balance
+input bool   InpPhoneAlerts   = false;  // Send alerts to the MT5 phone app
+input long   InpMagic         = 20261231; // Bot id
+
+CTrade   g_trade;
+bool     g_auto = false;
+bool     g_tester = false;
+bool     g_signalOnly = false;
+string   g_baseName;
+string   g_dayName;
+string   g_startName;
+string   g_riskName;
+ulong    g_lastExit = 0;
+double   g_lastEquity = 0;
+string   g_status = "";
+string   g_lastAlert = "";
+string   g_trendText = "";
+string   g_signText = "";
+string   g_closeWhy = "";
+string   g_record = "";
+datetime g_doneManage = 0;
+datetime g_nextSync = 0;
+datetime g_doneCandle = 0;
+bool     g_wasOpen = false;
+
+const string BUTTON = "GoldScalpDipAuto";
+const int LATE = 120;                    // a signal older than this many seconds is skipped
+const int DAY = 86400;
+const int HISTORY = 2000;                // chart candles read, enough for the slow averages to settle
+const int SIGN_BARS = 24;                // a sign counts for this many candles
+
+// What the last finished chart candle says
+struct ChartState
+  {
+   datetime ended;
+   double   close, away, awayBefore, risk, rsi, step, strongest, weakest;   // strongest and weakest RSI since the trade opened
+   bool     sweepUp, sweepDown, turnUp, turnDown, breakUp, breakDown;
+  };
+
+//+------------------------------------------------------------------+
+int OnInit()
+  {
+   g_tester = (MQLInfoInteger(MQL_TESTER) != 0);
+   if(!IsDemo())
+     {
+      Alert("GoldScalpDipDemo works on DEMO accounts only. This account is not a demo account.");
+      return(INIT_FAILED);
+     }
+   string name = _Symbol;
+   StringToUpper(name);
+   if(StringFind(name, "XAU") < 0 && StringFind(name, "GOLD") < 0)
+     {
+      Alert("Please attach GoldScalpDipDemo to a gold chart, for example XAUUSD.");
+      return(INIT_FAILED);
+     }
+   if(_Period != PERIOD_M5 && _Period != PERIOD_M15)
+     {
+      Alert("Please use GoldScalpDipDemo on a 5 minute or 15 minute chart.");
+      return(INIT_FAILED);
+     }
+   if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpDailyProfit < 0 || InpDailyLoss <= 0 || InpTotalLoss <= 0 ||
+      InpStretch <= 0 || InpStopAtr <= 0 || InpCover < 0 || InpPerDay < 1 || InpHoldSeconds < 0 || InpServerAhead < 0 || InpServerAhead > 14)
+     {
+      Alert("GoldScalpDipDemo: a setting is out of range.");
+      return(INIT_PARAMETERS_INCORRECT);
+     }
+   string firm = AccountInfoString(ACCOUNT_COMPANY) + " " + AccountInfoString(ACCOUNT_SERVER);
+   StringToUpper(firm);
+   g_signalOnly = (StringFind(firm, "BRIGHT") >= 0);
+   g_trade.SetExpertMagicNumber((ulong)InpMagic);
+   g_trade.SetTypeFillingBySymbol(_Symbol);
+   g_auto = !g_signalOnly && (g_tester || InpAutoAtStart);
+   g_baseName = "GSP_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + IntegerToString(InpMagic);
+   g_dayName = g_baseName + "_day";
+   g_startName = g_baseName + "_start";
+   g_riskName = g_baseName + "_risk";
+   if(InpResetSafety || !GlobalVariableCheck(g_baseName))
+      GlobalVariableSet(g_baseName, AccountInfoDouble(ACCOUNT_BALANCE));
+   if(!g_tester)
+     {
+      DrawButton();
+      EventSetTimer(1);
+     }
+   return(INIT_SUCCEEDED);
+  }
+
+bool IsDemo()
+  {
+   return(g_tester || AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO);
+  }
+
+void OnDeinit(const int reason)
+  {
+   if(g_tester)
+      return;
+   EventKillTimer();
+   ObjectDelete(0, BUTTON);
+   Comment("");
+   // The stop loss stays at the broker, so closing the terminal does not remove it.
+  }
+
+void OnTick()  { Sync(); }
+void OnTimer() { Sync(); }
+
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
+  {
+   if(id != CHARTEVENT_OBJECT_CLICK || sparam != BUTTON)
+      return;
+   if(g_signalOnly)
+      Alert("Gold scalp: this looks like a prop account, so the bot only shows signals here.");
+   else
+      g_auto = !g_auto;          // an open trade is still managed when auto is OFF
+   DrawButton();
+   g_nextSync = 0;
+   Sync();
+  }
+
+//+------------------------------------------------------------------+
+//| Broker time shifted so that the day starts at 17:00 New York     |
+//+------------------------------------------------------------------+
+datetime DayTime(const datetime broker)
+  {
+   return(broker + (7 - InpServerAhead) * 3600);
+  }
+
+int MinuteOfDay(const datetime broker)
+  {
+   return((int)((DayTime(broker) % DAY) / 60));
+  }
+
+//+------------------------------------------------------------------+
+void Sync()
+  {
+   datetime now = TimeCurrent();
+   TrackDay(now);
+   if(now < g_nextSync || !IsDemo())
+      return;
+   g_nextSync = now + 1;
+   ulong ticket = FindPosition();
+   if(ticket != 0)
+      Manage(ticket, now);
+   if(FindPosition() == 0)                             // also right after a close: the same candle may open the next trade
+     {
+      if(g_wasOpen)
+         g_status = "No trade open, waiting for the next candle";
+      LookForEntry(now);
+     }
+   g_wasOpen = (FindPosition() != 0);
+   Show();
+  }
+
+//+------------------------------------------------------------------+
+//| Remember the account's equity at the start of each server day    |
+//+------------------------------------------------------------------+
+void TrackDay(const datetime now)
+  {
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   double midnight = (double)(now - now % 86400);
+   if(!GlobalVariableCheck(g_dayName) || GlobalVariableGet(g_dayName) != midnight)
+     {
+      GlobalVariableSet(g_dayName, midnight);
+      GlobalVariableSet(g_startName, g_lastEquity > 0 ? g_lastEquity : equity);
+     }
+   g_lastEquity = equity;
+  }
+
+double DayTarget()
+  {
+   return(GlobalVariableGet(g_startName) * (1.0 + InpDailyProfit / 100.0));
+  }
+
+bool DayProfitHit()
+  {
+   // A hair of tolerance, because the last fill can be a few cents off
+   return(InpDailyProfit > 0 && AccountInfoDouble(ACCOUNT_BALANCE) >= DayTarget() * 0.9995);
+  }
+
+//+------------------------------------------------------------------+
+//| Price at which the selected position brings the day to its target|
+//| It is sent to the broker as the take profit. 0 means none.       |
+//+------------------------------------------------------------------+
+double DayTargetPrice(const int side, const double entry)
+  {
+   double gain = 0;
+   ENUM_ORDER_TYPE type = (side > 0) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   if(InpDailyProfit <= 0 ||
+      !OrderCalcProfit(type, _Symbol, PositionGetDouble(POSITION_VOLUME), entry, entry + side, gain) || gain <= 0)
+      return(0);
+   double need = DayTarget() - AccountInfoDouble(ACCOUNT_BALANCE) - PositionGetDouble(POSITION_SWAP);
+   return(RoundPrice(entry + side * need / gain));
+  }
+
+//+------------------------------------------------------------------+
+//| Open trade: no fixed target. At each candle close, look whether  |
+//| the movement is weak, or move the stop once it can pay the costs |
+//+------------------------------------------------------------------+
+void Manage(const ulong ticket, const datetime now)
+  {
+   if(!PositionSelectByTicket(ticket))
+      return;
+   int side = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? 1 : -1;
+   double entry = PositionGetDouble(POSITION_PRICE_OPEN);
+   double stop = PositionGetDouble(POSITION_SL), target = PositionGetDouble(POSITION_TP);
+   datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
+   g_status = StringFormat("HOLD %s from %s, stop %s. Closes when the movement is weak", side > 0 ? "BUY" : "SELL",
+                           DoubleToString(entry, _Digits), DoubleToString(stop, _Digits));
+   if(now - opened < InpHoldSeconds)
+      return;                                          // the stop loss is already at the broker
+   string why = "";
+   double newStop = stop;
+   if(MinuteOfDay(now) >= 1410 || DayTime(now) / DAY != DayTime(opened) / DAY)
+      why = "end of day";
+   ChartState c;
+   if(why == "" && ReadChart(now, opened, g_doneManage, c))
+     {
+      g_doneManage = c.ended;
+      g_doneCandle = c.ended;                          // no new entry from a candle that ended while a trade was open
+      double gain = (c.close - entry) * side;
+      double power = (side > 0) ? c.rsi : 100.0 - c.rsi;
+      double best = (side > 0) ? c.strongest : 100.0 - c.weakest;
+      double risk = GlobalVariableCheck(g_riskName) ? GlobalVariableGet(g_riskName) : 0;
+      if(risk <= 0)
+         risk = MathAbs(entry - stop);
+      if(gain > InpCover && c.step * side < 0)
+         why = "movement weak, trend line turned";
+      else if(gain > InpCover && best >= 55 && power < 50)
+         why = "movement weak, RSI back past 50";
+      else if(gain >= risk && (entry + side * InpCover - stop) * side >= _Point)
+         newStop = RoundPrice(entry + side * InpCover);
+      if(why != "")
+         g_doneCandle = 0;                             // the same candle may open the next trade
+     }
+   bool ok = true;
+   if(why != "")
+     {
+      g_closeWhy = why;
+      ok = g_trade.PositionClose(ticket);
+     }
+   else
+     {
+      double cap = DayTargetPrice(side, entry);
+      double price = (side > 0) ? SymbolInfoDouble(_Symbol, SYMBOL_BID) : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+      double gap = SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+      if(cap > 0 && (price - cap) * side >= 0)
+        {
+         g_closeWhy = "daily profit reached";
+         ok = g_trade.PositionClose(ticket);
+        }
+      else
+        {
+         if(cap <= 0 || (cap - price) * side <= gap)
+            cap = target;                              // none, or too close to place: it closes when price gets there
+         if((price - newStop) * side <= gap)
+            newStop = stop;
+         if(MathAbs(cap - target) >= _Point || MathAbs(newStop - stop) >= _Point)
+            ok = g_trade.PositionModify(ticket, newStop, cap);
+        }
+     }
+   if(!ok)
+     {
+      g_status = "Change refused: " + g_trade.ResultRetcodeDescription();
+      g_doneManage = 0;                                // look at this candle again
+      g_nextSync = now + 5;
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| Finished chart candles: entry distance, exit signals and signs.  |
+//| False when there is nothing newer than `after` or too few candles|
+//+------------------------------------------------------------------+
+bool ReadChart(const datetime now, const datetime opened, const datetime after, ChartState &out)
+  {
+   MqlRates d[];
+   int size = PeriodSeconds(_Period);
+   int n = CopyRates(_Symbol, _Period, 0, HISTORY, d);     // oldest first
+   while(n > 0 && d[n - 1].time + size > now)
+      n--;                                                  // leave out the candle that is still open
+   if(n < 600 || d[n - 1].time + size == after)
+      return(false);
+   double mean = d[0].close, fast = 0, slow = 0, gains = 0, losses = 0, line = d[0].close, away = 0;
+   double trs[14], trSum = 0;
+   // Signs. Index 0 looks for a buy; index 1 is the same with every price turned upside down.
+   double level[2], before[2], oldTop[2], lineAt[2], slope[2], lastTop[2];
+   bool hasLevel[2], hasBefore[2], hasLine[2], hasTop[2];
+   int oldAt[2], lineFrom[2], sweepAt[2], turnAt[2], breakAt[2];
+   int structure = 0;
+   for(int s = 0; s < 2; s++)
+     {
+      level[s] = 0;
+      before[s] = 0;
+      oldTop[s] = 0;
+      lineAt[s] = 0;
+      slope[s] = 0;
+      lastTop[s] = 0;
+      hasLevel[s] = false;
+      hasBefore[s] = false;
+      hasLine[s] = false;
+      hasTop[s] = false;
+      oldAt[s] = -1;
+      lineFrom[s] = 0;
+      sweepAt[s] = -1000;
+      turnAt[s] = -1000;
+      breakAt[s] = -1000;
+     }
+   out.strongest = 0;
+   out.weakest = 100;
+   for(int i = 1; i < n; i++)
+     {
+      double c = d[i].close, change = c - d[i - 1].close;
+      double tr = MathMax(d[i].high, d[i - 1].close) - MathMin(d[i].low, d[i - 1].close);
+      double up = MathMax(change, 0), down = MathMax(-change, 0);
+      fast = (i == 1) ? tr : fast + (tr - fast) / 14.0;
+      slow = (i == 1) ? tr : slow + (tr - slow) / 200.0;
+      gains = (i == 1) ? up : gains + (up - gains) / 14.0;
+      losses = (i == 1) ? down : losses + (down - losses) / 14.0;
+      mean += (c - mean) / 4.0;                             // 7-candle average
+      out.awayBefore = away;
+      away = (fast > 0) ? (c - mean) / fast : 0;
+      double room = 1.75 * fast, was = line;
+      if(c - line > room)
+         line = c - room;
+      else if(line - c > room)
+         line = c + room;
+      out.step = line - was;
+      out.rsi = (gains + losses > 0) ? 100.0 * gains / (gains + losses) : 50.0;
+      if(d[i].time + size > opened)
+        {
+         out.strongest = MathMax(out.strongest, out.rsi);
+         out.weakest = MathMin(out.weakest, out.rsi);
+        }
+      int slot = i % 14;
+      if(i > 14)
+         trSum -= trs[slot];
+      trs[slot] = tr;
+      trSum += tr;
+      if(i < 20)
+         continue;
+      for(int s = 0; s < 2; s++)
+        {
+         int way = (s == 0) ? 1 : -1;
+         double close = c * way;
+         double low = (s == 0) ? d[i].low : -d[i].high;
+         // Two equal lows, then a candle that goes under them and closes back above
+         if(hasLevel[s] && low < level[s])
+           {
+            if(close > level[s])
+               sweepAt[s] = i;
+            hasLevel[s] = false;
+           }
+         if(Pivot(d, i, 3, -way))
+           {
+            double found = (s == 0) ? d[i - 3].low : -d[i - 3].high;
+            double lowest = low;
+            for(int k = i - 2; k < i; k++)
+               lowest = MathMin(lowest, (s == 0) ? d[k].low : -d[k].high);
+            if(hasBefore[s] && MathAbs(found - before[s]) <= 0.1 * trSum / 14.0 && lowest >= MathMin(found, before[s]))
+              {
+               level[s] = MathMin(found, before[s]);
+               hasLevel[s] = true;
+              }
+            before[s] = found;
+            hasBefore[s] = true;
+           }
+         // The line through the last two falling swing highs, and the first close above it
+         if(Pivot(d, i, 5, way))
+           {
+            double top = (s == 0) ? d[i - 5].high : -d[i - 5].low;
+            hasLine[s] = (oldAt[s] >= 0 && top < oldTop[s]);
+            if(hasLine[s])
+              {
+               lineAt[s] = top;
+               lineFrom[s] = i - 5;
+               slope[s] = (top - oldTop[s]) / (i - 5 - oldAt[s]);
+              }
+            oldTop[s] = top;
+            oldAt[s] = i - 5;
+           }
+         if(hasLine[s] && close > lineAt[s] + slope[s] * (i - lineFrom[s]))
+           {
+            breakAt[s] = i;
+            hasLine[s] = false;
+           }
+         if(Pivot(d, i, 8, way))
+           {
+            lastTop[s] = (s == 0) ? d[i - 8].high : -d[i - 8].low;
+            hasTop[s] = true;
+           }
+        }
+      // CHoCH: a close past the last swing, against the direction of the break before it
+      int broke = (hasTop[0] && c > lastTop[0]) ? 1 : (hasTop[1] && -c > lastTop[1]) ? -1 : 0;
+      if(broke != 0)
+        {
+         int s = (broke == 1) ? 0 : 1;
+         if(structure == -broke)
+            turnAt[s] = i;
+         structure = broke;
+         hasTop[s] = false;
+        }
+     }
+   out.ended = d[n - 1].time + size;
+   out.close = d[n - 1].close;
+   out.away = away;
+   out.risk = InpStopAtr * slow;
+   int from = n - SIGN_BARS;
+   out.sweepUp = (sweepAt[0] >= from);
+   out.sweepDown = (sweepAt[1] >= from);
+   out.turnUp = (turnAt[0] >= from);
+   out.turnDown = (turnAt[1] >= from);
+   out.breakUp = (breakAt[0] >= from);
+   out.breakDown = (breakAt[1] >= from);
+   return(true);
+  }
+
+// Whether the candle `part` back is the highest (way 1) or lowest (way -1) of the 2 x part + 1 around it
+bool Pivot(const MqlRates &d[], const int i, const int part, const int way)
+  {
+   if(i < 2 * part)
+      return(false);
+   double middle = (way > 0) ? d[i - part].high : -d[i - part].low;
+   for(int k = i - 2 * part; k <= i; k++)
+      if(((way > 0) ? d[k].high : -d[k].low) > middle)
+         return(false);
+   return(true);
+  }
+
+string Signs(const ChartState &c, const int side)
+  {
+   string text = "";
+   if(side > 0 ? c.sweepUp : c.sweepDown)
+      text += " sweep";
+   if(side > 0 ? c.turnUp : c.turnDown)
+      text += " choch";
+   if(side > 0 ? c.breakUp : c.breakDown)
+      text += " line";
+   return(text == "" ? " none" : text);
+  }
+
+//+------------------------------------------------------------------+
+//| Direction of the last finished 30m or 1h candle                  |
+//+------------------------------------------------------------------+
+bool BigTrend(const ENUM_TIMEFRAMES period, const datetime at, int &side)
+  {
+   MqlRates d[];
+   int n = CopyRates(_Symbol, period, 0, 1000, d);     // oldest first
+   while(n > 0 && d[n - 1].time + PeriodSeconds(period) > at)
+      n--;                                             // leave out the candle that is still open
+   if(n < 300)
+      return(false);
+   double ema = d[0].close, k = 2.0 / 51.0, level = 0, atrSum = 0;
+   double ranges[20];
+   int way = 0;
+   for(int i = 1; i < n; i++)
+     {
+      double c = d[i].close;
+      ema += k * (c - ema);
+      double tr = MathMax(d[i].high, d[i - 1].close) - MathMin(d[i].low, d[i - 1].close);
+      int slot = i % 20;
+      if(i > 20)
+         atrSum -= ranges[slot];
+      ranges[slot] = tr;
+      atrSum += tr;
+      if(i < 20)
+         continue;
+      double room = 3.0 * atrSum / 20.0;
+      if(way == 0)
+        {
+         way = 1;
+         level = c - room;
+        }
+      else if((c - level) * way < 0)
+        {
+         way = -way;
+         level = c - way * room;
+        }
+      else
+         level = (way == 1) ? MathMax(level, c - room) : MathMin(level, c + room);
+     }
+   double last = d[n - 1].close;
+   side = (way == 1 && last > ema) ? 1 : (way == -1 && last < ema) ? -1 : 0;
+   return(true);
+  }
+
+//+------------------------------------------------------------------+
+//| Once for each finished chart candle                              |
+//+------------------------------------------------------------------+
+void LookForEntry(const datetime now)
+  {
+   ChartState c;
+   if(!ReadChart(now, now, g_doneCandle, c))
+     {
+      if(g_doneCandle == 0)
+         g_status = "Waiting for price history";
+      return;
+     }
+   int side30 = 0, side60 = 0;
+   if(!BigTrend(PERIOD_M30, c.ended, side30) || !BigTrend(PERIOD_H1, c.ended, side60))
+     {
+      g_status = "Waiting for 30m and 1h price history";
+      return;
+     }
+   g_doneCandle = c.ended;
+   g_trendText = "30m " + Word(side30) + ", 1h " + Word(side60);
+   int trend = (side30 == side60) ? side30 : 0;
+   g_signText = (trend == 0) ? "" : "Signs with the trend:" + Signs(c, trend);
+   int minute = MinuteOfDay(c.ended);
+   if(trend == 0)
+     {
+      g_status = "WAIT: 30m and 1h do not agree";
+      return;
+     }
+   if(minute < 600 || minute > 1140)
+     {
+      g_status = "WAIT: outside 3 am to 12 pm New York";
+      return;
+     }
+   int side = (trend == 1 && c.away < -InpStretch && c.awayBefore >= -InpStretch) ? 1 :
+              (trend == -1 && c.away > InpStretch && c.awayBefore <= InpStretch) ? -1 : 0;
+   if(side == 0)
+     {
+      g_status = (trend > 0) ? "WAIT for a BUY dip" : "WAIT for a SELL jump";
+      return;
+     }
+   if(now - c.ended > LATE)
+     {
+      g_status = "Signal is too old, skipped";
+      return;
+     }
+   if(TradesToday(now) >= InpPerDay)
+     {
+      g_status = StringFormat("%d trades today, done until tomorrow", InpPerDay);
+      return;
+     }
+   if(DayProfitHit())
+     {
+      g_status = StringFormat("Daily profit of %.1f%% reached, done for today", InpDailyProfit);
+      Notify(g_status);
+      return;
+     }
+   Enter(side, c.risk, now, Signs(c, side));
+  }
+
+string Word(const int side)
+  {
+   return(side > 0 ? "up" : side < 0 ? "down" : "unclear");
+  }
+
+//+------------------------------------------------------------------+
+void Enter(const int side, const double risk, const datetime now, const string signs)
+  {
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   if(ask <= 0 || bid <= 0)
+      return;
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   double after = balance * (1.0 - InpRiskPercent / 100.0);
+   if(after < GlobalVariableGet(g_startName) * (1.0 - InpDailyLoss / 100.0) || after < GlobalVariableGet(g_baseName) * (1.0 - InpTotalLoss / 100.0))
+     {
+      g_status = "SAFETY STOP: the loss limit is too close, no new trade";
+      Notify(g_status);
+      return;
+     }
+   // A buy closes at the bid and a sell at the ask, so the levels are measured from those
+   double from = (side > 0) ? bid : ask;
+   double stop = RoundPrice(from - side * risk);
+   string plan = StringFormat("%s now, stop %s, signs:%s", side > 0 ? "BUY" : "SELL", DoubleToString(stop, _Digits), signs);
+   string why = "";
+   double lots = Lots(side, side > 0 ? ask : bid, stop, why);
+   if(lots <= 0)
+     {
+      g_status = "No order: " + why;
+      Notify(g_status);
+      return;
+     }
+   if(!g_auto)
+     {
+      g_status = "Signal only: " + plan + StringFormat(", %.2f lots", lots);
+      Notify(g_status);
+      return;
+     }
+   GlobalVariableSet(g_riskName, risk);
+   g_closeWhy = "";
+   string note = "dip:" + signs;                       // stays in the account history, so every trade keeps its signs
+   bool ok = (side > 0) ? g_trade.Buy(lots, _Symbol, 0, stop, 0, note) : g_trade.Sell(lots, _Symbol, 0, stop, 0, note);
+   if(ok)
+      g_status = "AUTO: " + plan + StringFormat(", %.2f lots", lots);
+   else
+      g_status = "Order refused: " + g_trade.ResultRetcodeDescription();
+   Notify(g_status);
+  }
+
+//+------------------------------------------------------------------+
+//| Size so that a stop-out, costs included, loses InpRiskPercent    |
+//+------------------------------------------------------------------+
+double Lots(const int side, const double entry, const double stop, string &why)
+  {
+   ENUM_ORDER_TYPE type = (side > 0) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   double loss = 0, margin = 0;
+   if(!OrderCalcProfit(type, _Symbol, 1.0, entry, stop - side * InpExtraCost, loss) || loss >= 0)
+     {
+      why = "could not work out the risk";
+      return(0);
+     }
+   double money = AccountInfoDouble(ACCOUNT_BALANCE) * InpRiskPercent / 100.0;
+   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double least = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double lots = MathFloor(money / -loss / step + 0.0000001) * step;
+   lots = MathMin(lots, SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX));
+   if(lots < least)
+     {
+      why = StringFormat("account too small. The smallest size risks %.2f, the limit is %.2f", -loss * least, money);
+      return(0);
+     }
+   if(!OrderCalcMargin(type, _Symbol, lots, entry, margin) || margin > AccountInfoDouble(ACCOUNT_MARGIN_FREE))
+     {
+      why = "not enough free margin";
+      return(0);
+     }
+   return(NormalizeDouble(lots, 8));
+  }
+
+//+------------------------------------------------------------------+
+//| Trades opened today, read from the account's own history         |
+//+------------------------------------------------------------------+
+int TradesToday(const datetime now)
+  {
+   datetime dayStart = now - (datetime)(DayTime(now) % DAY);
+   if(!HistorySelect(dayStart, now + 60))
+      return(InpPerDay);   // unknown: do not trade
+   int count = 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal != 0 && HistoryDealGetInteger(deal, DEAL_TIME) >= dayStart && HistoryDealGetString(deal, DEAL_SYMBOL) == _Symbol &&
+         HistoryDealGetInteger(deal, DEAL_MAGIC) == InpMagic && HistoryDealGetInteger(deal, DEAL_ENTRY) == DEAL_ENTRY_IN)
+         count++;
+     }
+   return(count);
+  }
+
+ulong FindPosition()
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket != 0 && PositionGetString(POSITION_SYMBOL) == _Symbol && PositionGetInteger(POSITION_MAGIC) == InpMagic)
+         return(ticket);
+     }
+   return(0);
+  }
+
+double RoundPrice(const double price)
+  {
+   double tick = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   if(tick <= 0)
+      tick = _Point;
+   return(NormalizeDouble(MathRound(price / tick) * tick, _Digits));
+  }
+
+//+------------------------------------------------------------------+
+void Notify(const string text)
+  {
+   if(g_tester || text == g_lastAlert)
+      return;
+   g_lastAlert = text;
+   Alert("Gold scalp: ", text);
+   if(InpPhoneAlerts)
+      SendNotification("Gold scalp: " + text);
+  }
+
+//+------------------------------------------------------------------+
+//| Last closed trade of this bot and why it closed                  |
+//+------------------------------------------------------------------+
+string LastExit(ulong &found)
+  {
+   found = 0;
+   if(!HistorySelect(TimeCurrent() - 365 * 86400, TimeCurrent() + 60))
+      return("");
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0 || HistoryDealGetString(deal, DEAL_SYMBOL) != _Symbol || HistoryDealGetInteger(deal, DEAL_ENTRY) != DEAL_ENTRY_OUT)
+         continue;
+      long id = HistoryDealGetInteger(deal, DEAL_POSITION_ID);
+      bool ours = false;       // a trade closed by hand has no magic number, so look at how it was opened
+      for(int k = i - 1; k >= 0 && !ours; k--)
+        {
+         ulong start = HistoryDealGetTicket(k);
+         ours = (start != 0 && HistoryDealGetInteger(start, DEAL_POSITION_ID) == id &&
+                 HistoryDealGetInteger(start, DEAL_ENTRY) == DEAL_ENTRY_IN && HistoryDealGetInteger(start, DEAL_MAGIC) == InpMagic);
+        }
+      if(!ours)
+         continue;
+      found = deal;
+      long reason = HistoryDealGetInteger(deal, DEAL_REASON);
+      string why = "closed by hand";
+      if(reason == DEAL_REASON_SL)
+         why = (HistoryDealGetDouble(deal, DEAL_PROFIT) > 0) ? "moved stop hit, costs covered" : "stop loss hit";
+      else if(reason == DEAL_REASON_TP)
+         why = "daily profit reached";
+      else if(reason == DEAL_REASON_EXPERT)
+         why = (g_closeWhy != "") ? g_closeWhy : "closed by the bot, movement weak or end of day";
+      else if(reason == DEAL_REASON_SO)
+         why = "closed by the broker, not enough margin";
+      double result = HistoryDealGetDouble(deal, DEAL_PROFIT) + HistoryDealGetDouble(deal, DEAL_SWAP) + HistoryDealGetDouble(deal, DEAL_COMMISSION);
+      return(StringFormat("Last trade closed at %s, %s %.2f. Why: %s",
+                          DoubleToString(HistoryDealGetDouble(deal, DEAL_PRICE), _Digits), result >= 0 ? "profit" : "loss", MathAbs(result), why));
+     }
+   return("");
+  }
+
+//+------------------------------------------------------------------+
+//| Won and closed trades with at least one sign, and with none      |
+//+------------------------------------------------------------------+
+string Record()
+  {
+   int won[2], all[2];
+   won[0] = 0;
+   won[1] = 0;
+   all[0] = 0;
+   all[1] = 0;
+   if(!HistorySelect(TimeCurrent() - 365 * 86400, TimeCurrent() + 60))
+      return("");
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
+     {
+      ulong start = HistoryDealGetTicket(i);
+      if(start == 0 || HistoryDealGetInteger(start, DEAL_ENTRY) != DEAL_ENTRY_IN || HistoryDealGetInteger(start, DEAL_MAGIC) != InpMagic ||
+         HistoryDealGetString(start, DEAL_SYMBOL) != _Symbol)
+         continue;
+      string note = HistoryDealGetString(start, DEAL_COMMENT);
+      if(StringFind(note, "dip:") < 0)
+         continue;                                     // the broker changed the note
+      int kind = (StringFind(note, "none") >= 0) ? 1 : 0;
+      long id = HistoryDealGetInteger(start, DEAL_POSITION_ID);
+      for(int k = i + 1; k < total; k++)
+        {
+         ulong end = HistoryDealGetTicket(k);
+         if(end == 0 || HistoryDealGetInteger(end, DEAL_POSITION_ID) != id || HistoryDealGetInteger(end, DEAL_ENTRY) != DEAL_ENTRY_OUT)
+            continue;
+         double result = HistoryDealGetDouble(end, DEAL_PROFIT) + HistoryDealGetDouble(end, DEAL_SWAP) +
+                         HistoryDealGetDouble(end, DEAL_COMMISSION) + HistoryDealGetDouble(start, DEAL_COMMISSION);
+         all[kind]++;
+         if(result > 0)
+            won[kind]++;
+         break;
+        }
+     }
+   return(StringFormat("Won with signs %d of %d, without %d of %d", won[0], all[0], won[1], all[1]));
+  }
+
+void Show()
+  {
+   if(g_tester)
+      return;
+   string warn = "";
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
+      warn = "\nTurn on Algo Trading in MT5, otherwise no order can be sent.";
+   if(g_signalOnly)
+      warn += "\nProp account: signals only, the bot will not trade here.";
+   ulong deal = 0;
+   string last = LastExit(deal);
+   if(deal != 0 && deal != g_lastExit && TimeCurrent() - HistoryDealGetInteger(deal, DEAL_TIME) < 300)
+      Notify(last);                                   // only for a fresh close, not after a restart
+   if(deal != g_lastExit || g_record == "")
+      g_record = Record();
+   g_lastExit = deal;
+   Comment("\n\n\n\nGold scalp, DEMO only, not proven\nTrend: ", g_trendText, "\n", g_status, g_signText == "" ? "" : "\n" + g_signText, last == "" ? "" : "\n" + last,
+           "\n", g_record,
+           "\nCheck: New York time now should be ", StringFormat("%02d:%02d", (int)(((DayTime(TimeCurrent()) + DAY - 7 * 3600) % DAY) / 3600), (int)((TimeCurrent() % 3600) / 60)), warn);
+  }
+
+void DrawButton()
+  {
+   if(ObjectFind(0, BUTTON) < 0)
+     {
+      ObjectCreate(0, BUTTON, OBJ_BUTTON, 0, 0, 0);
+      ObjectSetInteger(0, BUTTON, OBJPROP_XDISTANCE, 10);
+      ObjectSetInteger(0, BUTTON, OBJPROP_YDISTANCE, 25);
+      ObjectSetInteger(0, BUTTON, OBJPROP_XSIZE, 130);
+      ObjectSetInteger(0, BUTTON, OBJPROP_YSIZE, 28);
+      ObjectSetInteger(0, BUTTON, OBJPROP_COLOR, clrWhite);
+     }
+   ObjectSetString(0, BUTTON, OBJPROP_TEXT, g_auto ? "AUTO: ON" : "AUTO: OFF");
+   ObjectSetInteger(0, BUTTON, OBJPROP_BGCOLOR, g_auto ? clrGreen : clrFireBrick);
+   ObjectSetInteger(0, BUTTON, OBJPROP_STATE, false);
+   ChartRedraw();
+  }
+//+------------------------------------------------------------------+

@@ -21,16 +21,16 @@ def minutes_file(tmp_path_factory):
     return path
 
 
-def run(exe, path, demo=1, tester=1, balance=1e7, *extra, **env):
+def run(exe, path, demo=1, tester=1, balance=1e7, *extra, names=("time", "exit", "side", "price", "lots", "pnl"), **env):
     r = subprocess.run([exe, path, "none", "0", str(demo), str(tester), str(balance), str(FIRST), *extra], capture_output=True, text=True,
                        env={**os.environ, **env})
-    x = pd.read_csv(io.StringIO(r.stdout), header=None, names=["time", "exit", "side", "price", "lots", "pnl"]) if r.stdout else None
+    x = pd.read_csv(io.StringIO(r.stdout), header=None, names=list(names)) if r.stdout else None
     return r.returncode, x, r.stderr
 
 
 @pytest.mark.parametrize("seconds", (300, 900))
 def test_same_trades_as_python(minutes_file, tmp_path, seconds):
-    exe = build(tmp_path, SCALP, InpDailyProfit="0", InpDailyLoss="50", InpTotalLoss="99")
+    exe = build(tmp_path, SCALP[0], InpDailyProfit="0", InpDailyLoss="50", InpTotalLoss="99")
     code, deals, _ = run(exe, minutes_file, **({"M15": "1"} if seconds == 900 else {}))
     py = simulate(M, D5 if seconds == 300 else prepare(BARS, seconds), "strong_break", "wide", seconds)
     at = M["t"][np.searchsorted(M["utc"], py.entry_time)]
@@ -45,7 +45,7 @@ def test_same_trades_as_python(minutes_file, tmp_path, seconds):
 
 
 def test_locks(minutes_file, tmp_path):
-    exe = build(tmp_path, SCALP)
+    exe = build(tmp_path, SCALP[0])
     assert run(exe, minutes_file, demo=0, tester=0)[0] == 1                          # real account
     assert run(exe, minutes_file, 1, 0, 1e6, "auto_off")[:2] == (0, None)            # auto starts OFF, signals only
     assert run(exe, minutes_file, COMPANY="BrightFunded")[:2] == (0, None)           # prop account: never trades
@@ -53,6 +53,6 @@ def test_locks(minutes_file, tmp_path):
 
 
 def test_total_loss_stop(minutes_file, tmp_path):
-    exe = build(tmp_path, SCALP, InpTotalLoss="0.6")
+    exe = build(tmp_path, SCALP[0], InpTotalLoss="0.6")
     balance = 1e7 + run(exe, minutes_file)[1].pnl.cumsum()
     assert balance.min() >= 1e7 * 0.993

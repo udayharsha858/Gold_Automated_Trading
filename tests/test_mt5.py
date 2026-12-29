@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(not shutil.which("g++"), reason="needs g++")
 
 
 BOTS = {"1D": "GoldTrendDemo", "4h": "GoldTrendDemo4h"}
-SCALP = "GoldScalpDemo"
+SCALP = ("GoldScalpDemo", "GoldScalpDipDemo")
 
 
 def build(folder: Path, timeframe="1D", **inputs) -> Path:
@@ -29,10 +29,14 @@ def build(folder: Path, timeframe="1D", **inputs) -> Path:
         assert n == 1
     src = re.sub(r"^input |^#property.*$", "", src, flags=re.M)
     src = re.sub(r"MqlRates (\w)\[\];", r"std::vector<MqlRates> \1;", src)
+    src = src.replace("const MqlRates &d[]", "const std::vector<MqlRates> &d")
+    struct = re.search(r"^struct ChartState.*?^  \};", src, flags=re.M | re.S)
+    head = struct.group() if struct else ""
+    src = src.replace(head, "")
     protos = re.findall(r"^((?:void|bool|int|double|ulong|string|datetime) \w+\([^)]*\))\s*\{", src, flags=re.M)
-    (folder / "bot.inc").write_text(";\n".join(protos) + ";\n" + src)
+    (folder / "bot.inc").write_text(head + "\n" + ";\n".join(protos) + ";\n" + src)
     exe = folder / "sim"
-    subprocess.run(["g++", "-std=c++17", "-O1", *(["-DSCALP"] if timeframe == SCALP else []), "-I", folder, "-I", SIM, SIM / "sim.cpp", "-o", exe], check=True)
+    subprocess.run(["g++", "-std=c++17", "-O1", *(["-DSCALP"] if timeframe in SCALP else []), "-I", folder, "-I", SIM, SIM / "sim.cpp", "-o", exe], check=True)
     return exe
 
 

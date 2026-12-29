@@ -17,7 +17,7 @@ typedef unsigned long ulong;
 typedef long datetime;
 struct MqlRates { datetime time; double open, high, low, close; };
 struct MqlDateTime { int day_of_week; };
-struct Deal { long time, entry; double price, lots, profit; int side; long id, reason; };
+struct Deal { long time, entry; double price, lots, profit; int side; long id, reason; string note; };
 
 std::vector<MqlRates> days;
 int today = 0;
@@ -41,7 +41,7 @@ enum { ACCOUNT_COMPANY = 1000, ACCOUNT_SERVER, DEAL_PROFIT, DEAL_SWAP, DEAL_COMM
        DEAL_SYMBOL, DEAL_TIME, DEAL_MAGIC, DEAL_ENTRY, OBJ_BUTTON, OBJPROP_XDISTANCE, OBJPROP_YDISTANCE, OBJPROP_XSIZE,
        OBJPROP_YSIZE, OBJPROP_COLOR, OBJPROP_TEXT, OBJPROP_BGCOLOR, OBJPROP_STATE, clrWhite, clrGreen, clrFireBrick,
        CHARTEVENT_OBJECT_CLICK, DEAL_POSITION_ID, DEAL_REASON, DEAL_PRICE, POSITION_IDENTIFIER,
-       DEAL_REASON_SL, DEAL_REASON_TP, DEAL_REASON_EXPERT, DEAL_REASON_SO };
+       DEAL_REASON_SL, DEAL_REASON_TP, DEAL_REASON_EXPERT, DEAL_REASON_SO, DEAL_COMMENT };
 long positionId = 0;
 enum { ACCOUNT_TRADE_MODE_DEMO = 0, POSITION_TYPE_BUY = 0, POSITION_TYPE_SELL = 1, DEAL_ENTRY_IN = 0, DEAL_ENTRY_OUT = 1 };
 enum { INIT_SUCCEEDED = 0, INIT_FAILED = 1, INIT_PARAMETERS_INCORRECT = 2, ORDER_TIME_GTC = 0 };
@@ -141,19 +141,19 @@ double OrderGetDouble(int p) { return p == ORDER_SL ? ord.sl : ord.level; }
 bool HistorySelect(datetime, datetime) { return true; }
 int HistoryDealsTotal() { return deals.size(); }
 ulong HistoryDealGetTicket(int i) { return i + 1; }
-string HistoryDealGetString(ulong, int) { return _Symbol; }
+string HistoryDealGetString(ulong t, int p) { return p == DEAL_COMMENT ? deals[t - 1].note : _Symbol; }
 long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1].time : p == DEAL_ENTRY ? deals[t - 1].entry : p == DEAL_POSITION_ID ? deals[t - 1].id : p == DEAL_REASON ? deals[t - 1].reason : InpMagic; }
 
 double HistoryDealGetDouble(ulong t, int p) { return p == DEAL_PROFIT ? deals[t - 1].profit : p == DEAL_PRICE ? deals[t - 1].price : 0; }
 
-void openAt(int side, double price, double sl, double lots) {
+void openAt(int side, double price, double sl, double lots, const string &note = "") {
     position.on = true; position.side = side; position.entry = price; position.sl = sl; position.tp = 0; position.lots = lots; position.time = nowT;
-    deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side, ++positionId, 0});
+    deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side, ++positionId, 0, note});
 }
 void closeAt(double price, long reason) {
     double profit = (price - position.entry) * position.side * position.lots * OZ;
     balance += profit; position.on = false;
-    deals.push_back({nowT, DEAL_ENTRY_OUT, price, position.lots, profit, position.side, positionId, reason});
+    deals.push_back({nowT, DEAL_ENTRY_OUT, price, position.lots, profit, position.side, positionId, reason, ""});
 }
 struct CTrade {
     void SetExpertMagicNumber(ulong) {}
@@ -162,8 +162,8 @@ struct CTrade {
     bool put(int s, double lots, double level, double sl) { ord.on = true; ord.side = s; ord.level = level; ord.sl = sl; ord.lots = lots; return true; }
     bool BuyStop(double l, double p, const string &, double sl, double, int, int, const char *) { return p > ask && put(1, l, p, sl); }
     bool SellStop(double l, double p, const string &, double sl, double, int, int, const char *) { return p < bid && put(-1, l, p, sl); }
-    bool Buy(double l, const string &, double, double sl, double, const char *) { openAt(1, ask, sl, l); return true; }
-    bool Sell(double l, const string &, double, double sl, double, const char *) { openAt(-1, bid, sl, l); return true; }
+    bool Buy(double l, const string &, double, double sl, double, const string &note) { openAt(1, ask, sl, l, note); return true; }
+    bool Sell(double l, const string &, double, double sl, double, const string &note) { openAt(-1, bid, sl, l, note); return true; }
     bool OrderDelete(ulong) { ord.on = false; return true; }
     bool PositionClose(ulong) { closeAt(position.side > 0 ? bid : ask, DEAL_REASON_EXPERT); return true; }
     bool PositionModify(ulong, double sl, double tp) {
@@ -229,6 +229,6 @@ int main(int c, char **v) {
 #endif
         why(seen);
     }
-    for (auto &d : deals) printf("%ld,%ld,%d,%.4f,%.2f,%.4f\n", d.time, d.entry, d.side, d.price, d.lots, d.profit);
+    for (auto &d : deals) printf("%ld,%ld,%d,%.4f,%.2f,%.4f%s%s\n", d.time, d.entry, d.side, d.price, d.lots, d.profit, getenv("NOTES") ? "," : "", getenv("NOTES") ? d.note.c_str() : "");
     return 0;
 }
