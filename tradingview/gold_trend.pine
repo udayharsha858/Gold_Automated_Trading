@@ -1,71 +1,111 @@
 //@version=6
-// Gold multi-day trend following. Use on a DAILY gold chart, for example OANDA:XAUUSD.
+// Gold multi-day trend following. Add it to a gold chart, for example OANDA:XAUUSD. Nothing to set.
+// Signals always come from DAILY bars, so 1D and every lower timeframe give the same rules.
 // Same rules as goldbot/trend.py. A test version: no profitable edge has been proven.
 // Costs: 0.25 per ounce per fill = half of a 0.30 spread plus 0.10 slippage.
 // Do not add a "scale" setting here: it would detach the drawings from the candles.
 strategy("Gold trend (daily)", overlay = true, initial_capital = 1000000, margin_long = 5, margin_short = 5,
-     commission_type = strategy.commission.cash_per_contract, commission_value = 0.25, max_labels_count = 500, max_lines_count = 500)
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.25, max_labels_count = 500, max_lines_count = 500,
+     fill_orders_on_standard_ohlc = true)
 
-channelDays = input.int(20, "Entry: N-day high/low", minval = 2)
-atrDays     = input.int(20, "ATR days", minval = 2)
-atrMult     = input.float(3.0, "Stop distance (ATR)", minval = 0.5, step = 0.5)
-emaDays     = input.int(50, "Trend EMA days", minval = 2)
-momDays     = input.int(20, "Trend momentum days", minval = 1)
-allowShort  = input.bool(true, "Allow sell trades")
-riskPct     = input.float(0.5, "Risk per trade (% of equity)", minval = 0.05, maxval = 5, step = 0.05)
-startTime   = input.time(timestamp("01 Aug 2009 00:00 +0000"), "Take trades from")
+channelDays = input.int(20, "Entry: N-day high/low", minval = 2, display = display.none)
+atrDays     = input.int(20, "ATR days", minval = 2, display = display.none)
+atrMult     = input.float(3.0, "Stop distance (ATR)", minval = 0.5, step = 0.5, display = display.none)
+emaDays     = input.int(50, "Trend EMA days", minval = 2, display = display.none)
+momDays     = input.int(20, "Trend momentum days", minval = 1, display = display.none)
+allowShort  = input.bool(true, "Allow sell trades", display = display.none)
+riskPct     = input.float(0.5, "Risk per trade (% of equity)", minval = 0.05, maxval = 5, step = 0.05, display = display.none)
+startTime   = input.time(timestamp("01 Aug 2009 00:00 +0000"), "Take trades from", display = display.none)
 
-if not timeframe.isdaily or timeframe.multiplier != 1
-    runtime.error("Please switch the chart to 1D (daily).")
+goldChart = str.contains(str.upper(syminfo.ticker), "XAU") or str.contains(str.upper(syminfo.ticker), "GOLD") or str.contains(str.upper(syminfo.ticker), "GC")
+chartOk = timeframe.in_seconds() <= 86400
 
-// Trend, entry levels and volatility, from completed days
-ema = ta.ema(close, emaDays)
-up = close > ema and close > close[momDays]
-down = close < ema and close < close[momDays]
-atr = ta.sma(ta.tr(true), atrDays)
-topLevel = ta.highest(high, channelDays)
-lowLevel = ta.lowest(low, channelDays)
-ready = bar_index >= math.max(emaDays, momDays) and not na(atr) and time >= startTime
+// Trend, entry levels and volatility of one daily bar
+dailyValues() =>
+    e = ta.ema(close, emaDays)
+    a = ta.sma(ta.tr(true), atrDays)
+    side = close > e and close > close[momDays] ? 1 : close < e and close < close[momDays] ? -1 : 0
+    enough = bar_index >= math.max(emaDays, momDays) ? 1 : 0
+    [close, e, a, ta.highest(high, channelDays), ta.lowest(low, channelDays), side, enough]
+
+// The same values one day back, always finished
+finishedValues() =>
+    [c, e, a, h, l, s, n] = dailyValues()
+    [c[1], e[1], a[1], h[1], l[1], s[1], n[1]]
+
+// "now" is used only on the bar that ends the day, when the daily bar is finished.
+// "old" is yesterday's finished bar, for days that end early. Neither one looks ahead or repaints.
+gold = ticker.standard(syminfo.tickerid)
+[nowClose, nowEma, nowAtr, nowTop, nowLow, nowSide, nowReady] = request.security(gold, "1D", dailyValues())
+[oldClose, oldEma, oldAtr, oldTop, oldLow, oldSide, oldReady] = request.security(gold, "1D", finishedValues(), lookahead = barmerge.lookahead_on)
+
+var bool dayDone = true
+newDay = timeframe.change("1D")
+dayClose = time_close("1D")
+dayEnds = timeframe.isdaily or (dayClose > time("1D") and time_close >= dayClose)
+missed = newDay and not dayDone and not timeframe.isdaily
+update = chartOk and (dayEnds or missed)
+dayDone := dayEnds
+
+dClose = dayEnds ? nowClose : oldClose
+ema    = dayEnds ? nowEma : oldEma
+atr    = dayEnds ? nowAtr : oldAtr
+topLevel = dayEnds ? nowTop : oldTop
+lowLevel = dayEnds ? nowLow : oldLow
+trend  = dayEnds ? nowSide : oldSide
+ready  = (dayEnds ? nowReady : oldReady) == 1 and not na(atr) and time >= startTime
 
 var float stopLevel = na
 var float bestClose = na
 var float entryLevel = na
+var float emaShown = na
+var int trendShown = 0
 
 pos = strategy.position_size
-isNew = pos != 0 and pos[1] == 0
+closedBefore = nz(strategy.closedtrades[1])
 risk = atrMult * atr
 qty = strategy.equity * riskPct / 100 / ((risk + 0.5) * syminfo.pointvalue)
 
-if pos == 0
-    strategy.cancel_all()
+// After an early-ending day, a trade that closed this morning must not reopen the same day
+mayEnter = ready and not (missed and not dayEnds and strategy.closedtrades > closedBefore)
+
+if strategy.closedtrades > closedBefore and pos == 0
     entryLevel := na
     stopLevel := na
+if pos == 0
     bestClose := na
-    if ready and up
-        entryLevel := topLevel
-        stopLevel := topLevel - risk
-        strategy.entry("Buy", strategy.long, qty = qty, stop = entryLevel, comment = "BUY", alert_message = "Gold trend: BUY filled")
+
+if update
+    emaShown := ema
+    trendShown := trend
+    if pos == 0
+        strategy.cancel_all()
+        entryLevel := na
+        stopLevel := na
+        if mayEnter and trend == 1
+            entryLevel := topLevel
+            stopLevel := topLevel - risk
+            strategy.entry("Buy", strategy.long, qty = qty, stop = entryLevel, comment = "BUY", alert_message = "Gold trend: BUY filled")
+            strategy.exit("Buy exit", "Buy", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed by stop")
+        else if mayEnter and trend == -1 and allowShort
+            entryLevel := lowLevel
+            stopLevel := lowLevel + risk
+            strategy.entry("Sell", strategy.short, qty = qty, stop = entryLevel, comment = "SELL", alert_message = "Gold trend: SELL filled")
+            strategy.exit("Sell exit", "Sell", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed by stop")
+    else if pos > 0
+        bestClose := math.max(nz(bestClose, strategy.position_avg_price), dClose)
+        stopLevel := math.max(stopLevel, bestClose - risk)
         strategy.exit("Buy exit", "Buy", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed by stop")
-    else if ready and down and allowShort
-        entryLevel := lowLevel
-        stopLevel := lowLevel + risk
-        strategy.entry("Sell", strategy.short, qty = qty, stop = entryLevel, comment = "SELL", alert_message = "Gold trend: SELL filled")
+    else
+        bestClose := math.min(nz(bestClose, strategy.position_avg_price), dClose)
+        stopLevel := math.min(stopLevel, bestClose + risk)
         strategy.exit("Sell exit", "Sell", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed by stop")
-else if pos > 0
-    bestClose := math.max(isNew ? strategy.position_avg_price : bestClose, close)
-    stopLevel := math.max(stopLevel, bestClose - risk)
-    strategy.exit("Buy exit", "Buy", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed by stop")
-else
-    bestClose := math.min(isNew ? strategy.position_avg_price : bestClose, close)
-    stopLevel := math.min(stopLevel, bestClose + risk)
-    strategy.exit("Sell exit", "Sell", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed by stop")
 
 // Drawing. force_overlay keeps everything on the price chart.
-plot(ema, "Trend line (EMA)", color = color.new(color.gray, 30), force_overlay = true)
-plot(pos != 0 ? stopLevel : na, "Stop loss", color = color.red, linewidth = 2, style = plot.style_linebr, force_overlay = true)
+plot(emaShown, "Trend line (EMA)", color = color.new(color.gray, 30), display = display.pane, force_overlay = true)
+plot(pos != 0 ? stopLevel : na, "Stop loss", color = color.red, linewidth = 2, style = plot.style_linebr, display = display.pane + display.price_scale, force_overlay = true)
 
 // One line per finished trade, from the real entry fill to the real exit fill, with the result
-closedBefore = nz(strategy.closedtrades[1])
 if strategy.closedtrades > closedBefore
     for i = closedBefore to strategy.closedtrades - 1
         profit = strategy.closedtrades.profit(i)
@@ -86,13 +126,13 @@ if barstate.islast
     label.delete(waitLabel)
     if pos == 0 and not na(entryLevel)
         waitLine := line.new(bar_index - 10, entryLevel, bar_index + 5, entryLevel, color = color.aqua, width = 2, force_overlay = true)
-        waitLabel := label.new(bar_index + 5, entryLevel, (up ? "BUY if price reaches " : "SELL if price reaches ") + str.tostring(entryLevel, format.mintick), style = label.style_label_left, color = color.aqua, textcolor = color.black, force_overlay = true)
+        waitLabel := label.new(bar_index + 5, entryLevel, (trendShown == 1 ? "BUY if price reaches " : "SELL if price reaches ") + str.tostring(entryLevel, format.mintick), style = label.style_label_left, color = color.aqua, textcolor = color.black, force_overlay = true)
 
 INK = color.white
-var table panel = table.new(position.bottom_right, 2, 7, bgcolor = #1e3a5f, border_width = 1, border_color = color.gray, frame_width = 1, frame_color = color.gray, force_overlay = true)
+var table panel = table.new(position.bottom_right, 2, 8, bgcolor = #1e3a5f, border_width = 1, border_color = color.gray, frame_width = 1, frame_color = color.gray, force_overlay = true)
 if barstate.islast
     table.cell(panel, 0, 0, "Trend", text_color = INK)
-    table.cell(panel, 1, 0, up ? "UP" : down ? "DOWN" : "UNCLEAR", text_color = up ? color.lime : down ? color.red : color.yellow)
+    table.cell(panel, 1, 0, trendShown == 1 ? "UP" : trendShown == -1 ? "DOWN" : "UNCLEAR", text_color = trendShown == 1 ? color.lime : trendShown == -1 ? color.red : color.yellow)
     table.cell(panel, 0, 1, "Position", text_color = INK)
     table.cell(panel, 1, 1, pos > 0 ? "BUY open" : pos < 0 ? "SELL open" : "None", text_color = INK)
     table.cell(panel, 0, 2, "Waiting entry", text_color = INK)
@@ -105,3 +145,6 @@ if barstate.islast
     table.cell(panel, 1, 5, "50-day trend", text_color = INK)
     table.cell(panel, 0, 6, "Dashed line", text_color = color.lime)
     table.cell(panel, 1, 6, "One trade, account % result", text_color = INK)
+    if not chartOk or not goldChart
+        table.cell(panel, 0, 7, "NOTE", text_color = color.yellow)
+        table.cell(panel, 1, 7, chartOk ? "Made for gold (XAUUSD) charts" : "No trades here: use 1D or lower", text_color = color.yellow)

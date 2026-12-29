@@ -2,14 +2,17 @@
 
 1. Open a chart of `OANDA:XAUUSD`.
 2. Open the Pine Editor, delete the sample code, paste the whole script, then save and choose "Add to chart".
-3. Use 1D for `gold_trend.pine` and 5m for `gold_breakout.pine`.
+3. Nothing to set. `gold_trend.pine` reads daily bars itself, so it works on 1D and every lower timeframe.
+   `gold_breakout.pine` needs 5m or 15m and shows a note on anything above 30m.
 
 Both were run in PineTS, an open-source Pine runner, on the HistData prices used by our backtest:
 
 - Trend, 2009-2026: 140 of 141 trades start on the same day, all with the same exit price. Profit factor 1.49 in
   both when the overnight charge is left out.
 - Breakout, June 2025 to November 2026: 157 of 158 trades matched by day, 97% of those with the same exit price.
-  The daily trend was supplied to the script in this test, so its `request.security` line has not been tested.
+  With the script's own daily trend line, from August 2025: 148 of 149 matched by day.
+- Trend on lower timeframes against 1D, 2009-2026: 1h 141 of 141 trades on the same day, 4h 140 of 141 (the other
+  followed a holiday that closed early). 5m from June 2025: 9 of 9.
 
 TradingView first refused the trend script over a date format, now fixed. The trend script then
 compiled there; its later display changes and the breakout script have only run in PineTS.
@@ -18,6 +21,11 @@ compiled there; its later display changes and the breakout script have only run 
 
 Remove the strategy from the chart and add it again. TradingView reads the overlay setting only when a script is
 first added. Do not set `scale` in the script: that gives it a separate price scale.
+
+## What a script cannot set
+
+The chart's symbol and timeframe, and TradingView's own trade marks and their quantity text. Weekly and monthly
+charts show a note and take no trades.
 
 ## Why TradingView shows different numbers
 
