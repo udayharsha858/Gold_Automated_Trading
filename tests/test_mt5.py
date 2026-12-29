@@ -27,6 +27,7 @@ def build(folder: Path, timeframe="1D", **inputs) -> Path:
     for name, value in inputs.items():
         src, n = re.subn(rf"(\b{name}\s*=\s*)[^;]+;", rf"\g<1>{value};", src, count=1)
         assert n == 1
+    src = re.sub(r"^input group .*$", "", src, flags=re.M)
     src = re.sub(r"^input |^#property.*$", "", src, flags=re.M)
     src = re.sub(r"MqlRates (\w)\[\];", r"std::vector<MqlRates> \1;", src)
     src = src.replace("const MqlRates &d[]", "const std::vector<MqlRates> &d")
@@ -36,7 +37,7 @@ def build(folder: Path, timeframe="1D", **inputs) -> Path:
     protos = re.findall(r"^((?:void|bool|int|double|ulong|string|datetime) \w+\([^)]*\))\s*\{", src, flags=re.M)
     (folder / "bot.inc").write_text(head + "\n" + ";\n".join(protos) + ";\n" + src)
     exe = folder / "sim"
-    subprocess.run(["g++", "-std=c++17", "-O1", *(["-DSCALP"] if timeframe in SCALP else []), "-I", folder, "-I", SIM, SIM / "sim.cpp", "-o", exe], check=True)
+    subprocess.run(["g++", "-std=c++17", "-O1", *(["-DSCALP"] if timeframe in SCALP else []), *(["-DLIMITS"] if "double TotalFloor" in src else []), "-I", folder, "-I", SIM, SIM / "sim.cpp", "-o", exe], check=True)
     return exe
 
 

@@ -10,7 +10,7 @@ from test_confluence import BARS, M
 from test_mt5 import SCALP, build, pytestmark  # noqa: F401
 from test_mt5_scalp import FIRST, minutes_file, run  # noqa: F401
 
-OPEN = {"InpDailyProfit": "0", "InpDailyLoss": "50", "InpTotalLoss": "99"}
+OPEN = {"InpDailyProfit": "0", "InpDailyLimit": "0", "InpTotalLimit": "0"}
 
 
 @pytest.mark.parametrize("entry,limit", (("di", 0), ("plain", 0), ("plain", 2.7)))
@@ -46,7 +46,7 @@ def test_locks(minutes_file, tmp_path):
 
 def test_limits(minutes_file, tmp_path):
     every = run(build(tmp_path, SCALP[2], **OPEN, InpUseDi="false", InpMaxCost="0"), minutes_file, M15="1")[1]
-    x = run(build(tmp_path, SCALP[2], InpTotalLoss="0.6", InpUseDi="false", InpMaxCost="0"), minutes_file, M15="1")[1]
+    x = run(build(tmp_path, SCALP[2], InpTotalLimit="0.8", InpUseDi="false", InpMaxCost="0"), minutes_file, M15="1")[1]
     assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993 and len(x) < len(every)
     risk = -every[every.exit == 1].pnl.min() / 1e7
     assert 0.0015 < risk < 0.004                                                     # about 0.25% for a full stop
@@ -59,7 +59,7 @@ def test_with_trend_only(minutes_file, tmp_path):
 
 def test_record_file(minutes_file, tmp_path):
     env = {"RECORD": str(tmp_path / "record.csv"), "M15": "1"}
-    deals = run(build(tmp_path, SCALP[2], InpAutoAtStart="true", InpTotalLoss="99", InpUseDi="false", InpMaxCost="0"), minutes_file, 1, 0, **env)[1]
+    deals = run(build(tmp_path, SCALP[2], InpAutoAtStart="true", InpTotalLimit="0", InpUseDi="false", InpMaxCost="0"), minutes_file, 1, 0, **env)[1]
     x, ends = pd.read_csv(env["RECORD"]), deals[deals.exit == 1].reset_index()
     assert len(ends) - 1 <= len(x) <= len(ends) and len(x) > 10
     assert np.allclose(x["Result with costs"], ends.pnl[:len(x)], atol=0.01) and (x.Side == ends.side[:len(x)].map({1: "BUY", -1: "SELL"})).all()

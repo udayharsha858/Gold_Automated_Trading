@@ -240,9 +240,14 @@ int main(int c, char **v) {
         if (b.time < first) continue;
         // A new day: the broker processes the opening price before the bot can react.
         tick(b.open, spread, true); why(seen); OnTick(); why(seen);
+        double balance0 = balance, equity0 = AccountInfoDouble(ACCOUNT_EQUITY); size_t open0 = positions.size();     // what the bot saw at this price
+        (void)balance0; (void)equity0; (void)open0;
         bool up = b.high - b.open < b.open - b.low;
         double path[3] = {up ? b.high : b.low, up ? b.low : b.high, b.close};
         for (double p : path) { tick(p, spread, false); why(seen); }
+#ifdef LIMITS
+        if (getenv("LIMITS")) printf("L,%ld,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%zu\n", nowT, balance0, equity0, DailyFloor(false), DailyFloor(true), TotalFloor(false), TotalFloor(true), open0);
+#endif
 #ifdef SCALP
         grow(b);
 #else

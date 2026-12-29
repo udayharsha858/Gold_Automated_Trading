@@ -62,7 +62,8 @@ distance. With a $0.20 spread the stop must be at least $6.00 away. The chart sh
 
 ## Set up on a Mac
 
-1. Install MetaTrader 5 from metatrader5.com and log in to a **demo** account of the hedging type. Bots do not run on accounts whose company or server name has "bright".
+1. Install MetaTrader 5 from metatrader5.com and log in to a **demo** account of the hedging type, with $50,000 like the prop account. On accounts whose company or server name looks like a
+   prop firm (BrightFunded, FTMO, The5ers, or words such as "funded" and "prop") the bots only show signals.
 2. File > Open Data Folder, then MQL5 > Experts. Copy both `.mq5` files there.
 3. Open MetaEditor (F4), open each file and press Compile (F7). It must say 0 errors.
 4. Open two gold charts, one 5m and one 15m. Drag `GoldScalpDipDemo` to the 5m chart and `GoldScalpSl1Demo` to the 15m chart, and allow algo trading in the window that opens.
@@ -72,11 +73,38 @@ distance. With a $0.20 spread the stop must be at least $6.00 away. The chart sh
 The Other rule is off since 29 Dec 2026, Uday's choice: it lost in each of the years 2022 to 2026 (profit factor 0.84). `InpAllSignals` = true in the Dip bot's settings (F7 on the
 chart) switches it on, for about 15 more trades a week.
 
+## Prop firm settings
+
+F7 on the chart, section PROP FIRM RULES. **Set the same values in both bots.** The defaults are BrightFunded's own rules for 2-Step Bright
+([evaluation rules](https://help.brightfunded.com/en/articles/18450320-2-step-bright-evaluation-rules), [daily loss](https://help.brightfunded.com/en/articles/12291765-how-does-my-daily-permitted-loss-work), read 29 Dec 2026).
+For another firm, copy the values from its rules page.
+
+| Setting | BrightFunded 2-Step Bright | Meaning |
+|---|---|---|
+| `InpStartBalance` | 0 | Starting balance. 0 = the balance when the bot first runs, right only if the account has not traded yet |
+| `InpDailyLimit` | 4 | Daily loss limit, %. 0 = the firm has none |
+| `InpDailyFrom` | higher of both | Counted from the balance, the equity or the higher one at the start of the day |
+| `InpDailyOf` | starting balance | 4% of the starting balance ($2,000 on $50,000), or of the day's first amount |
+| `InpResetHour`, `InpResetMinute` | 1:00 | Start of the firm's day in **broker time**. BrightFunded: 23:30-23:59 in Central Europe, which is 1:00 on a broker clock 7 hours ahead of New York |
+| `InpTotalLimit` | 8 | Total loss limit, %. 0 = none |
+| `InpTotalType` | fixed | Fixed, or trailing from the highest end-of-day balance or from the highest equity |
+| `InpTrailStops`, `InpHighest` | no, 0 | For trailing limits: whether the limit stops rising at the starting balance, and the highest value so far if the account is already in use |
+| `InpSafety` | 25 | The bots stop this share of the limit earlier: at 3% and 6% instead of 4% and 8% |
+| `InpDailyProfit` | 3 | Close the day at this profit, % |
+| `InpRiskPercent` | 0.25 | Risk for each trade, % |
+| `InpHoldSeconds` | 60 | Minimum trade duration. The bot's own exits and the profit target wait for it |
+
+- **Before a trade:** it is refused if the account could then fall to the safety level with every open trade and waiting order on the account at its stop, whichever bot or person placed them.
+- **During a trade:** once a second each bot compares the account's equity, open profit and loss included, with the safety level. At that level it closes its own trades and cancels its order,
+  also before the minimum duration. It does not touch trades opened by hand. In a price gap or with MT5 closed, a loss can go past the level.
+- The chart shows the equity, the levels at which the bot stops and the firm's own levels. Compare them with the firm's dashboard.
+- The bots do not pause for news. Funded BrightFunded accounts may not trade from 5 minutes before to 5 minutes after major news, so this has to be added before that stage.
+
 ## Results
 
 - The text on each chart shows won trades and total for each rule, and why the last trade closed.
-- File > Open Data Folder > MQL5 > Files has `GoldScalpDipDemo_trades.csv` and `GoldScalpSl1Demo_trades.csv`: one line for each closed trade with its rule, prices, result, note at entry
-  and close reason. They open in Numbers or Excel.
+- File > Open Data Folder > MQL5 > Files has `GoldScalpDipDemo_trades.csv` and `GoldScalpSl1Demo_trades.csv`: one line for each closed trade with its rule, prices, result, note at entry,
+  close reason, seconds held, and whether it closed before the minimum duration. They open in Numbers or Excel.
 - MT5's own report: Toolbox > History, right click, Report.
 
 ## The rules
@@ -89,8 +117,7 @@ chart) switches it on, for about 15 more trades a week.
   While ADX(14) is 25 or more (Uday chose 25 over 22, `docs/sl1_filter_analysis.md`) and the DI lines point against the trade in the last finished candle, no order waits; if price touches SL1 then, the signal is dropped. Set `InpUseDi` to
   false for the plain rule (about 5 trades a week, `docs/sl1_filter_test_results.md`). With AUTO off, the bot shows each signal once and does not follow it. Order and trade end after five trading days, so a trade can stay open overnight and over a weekend. The note says
   whether the 30m and 1h trend was with or against it.
-- No rule takes profit before 60 seconds; a stop loss at the broker can close a trade sooner.
-- A new trade is refused if the day could then lose 3% or the account 6%. Closed trades and the open risk of every trade on the account count, whichever bot opened them. The day also ends at +3%.
+- The day ends at +3%.
 
-Tested in the simulated MT5 (`tests/test_mt5_dip.py`, `tests/test_mt5_sl1.py`). On real prices without costs from four half-years, the Trend rule matched all 756 Python trades, and the SL1
+Tested in the simulated MT5 (`tests/test_mt5_dip.py`, `tests/test_mt5_sl1.py`, and `tests/test_mt5_limits.py` for the limits and the minimum duration). On real prices without costs from four half-years, the Trend rule matched all 756 Python trades, and the SL1
 rule 265 of 276; with the cost limit 165 of 165 and 148 of 152; the Other rule was checked on made-up prices only. Not compiled in MetaEditor yet.

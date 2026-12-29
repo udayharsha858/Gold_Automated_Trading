@@ -13,7 +13,7 @@ from test_mt5_scalp import FIRST, minutes_file, run  # noqa: F401
 
 @pytest.mark.parametrize("seconds,limit", ((300, 0), (900, 0), (300, 6.3)))
 def test_same_trades_as_python(minutes_file, tmp_path, seconds, limit):
-    exe = build(tmp_path, SCALP[1], InpDailyProfit="0", InpDailyLoss="50", InpTotalLoss="99", InpAllSignals="false", InpMaxCost=str(limit))
+    exe = build(tmp_path, SCALP[1], InpDailyProfit="0", InpDailyLimit="0", InpTotalLimit="0", InpAllSignals="false", InpMaxCost=str(limit))
     env = {"NOTES": "1", **({"M15": "1"} if seconds == 900 else {})}
     code, deals, _ = run(exe, minutes_file, names=["time", "exit", "side", "price", "lots", "pnl", "note"], **env)
     d = signs(BARS, seconds)
@@ -37,7 +37,7 @@ def test_same_trades_as_python(minutes_file, tmp_path, seconds, limit):
 
 
 def test_other_signals_do_not_touch_the_trend_trades(minutes_file, tmp_path):
-    off, on = ({**dict(InpDailyProfit="0", InpDailyLoss="50", InpTotalLoss="99", InpMaxCost="0"), "InpAllSignals": v} for v in ("false", "true"))
+    off, on = ({**dict(InpDailyProfit="0", InpDailyLimit="0", InpTotalLimit="0", InpMaxCost="0"), "InpAllSignals": v} for v in ("false", "true"))
     names = ["time", "exit", "side", "price", "lots", "pnl", "note"]
     (tmp_path / "off").mkdir(), (tmp_path / "on").mkdir()
     a = run(build(tmp_path / "off", SCALP[1], **off), minutes_file, names=names, NOTES="1")[1]
@@ -65,14 +65,14 @@ def test_locks(minutes_file, tmp_path):
 
 
 def test_limits(minutes_file, tmp_path):
-    x = run(build(tmp_path, SCALP[1], InpTotalLoss="0.6", InpPerDay="1", InpAllSignals="false", InpMaxCost="0"), minutes_file)[1]
+    x = run(build(tmp_path, SCALP[1], InpTotalLimit="0.8", InpPerDay="1", InpAllSignals="false", InpMaxCost="0"), minutes_file)[1]
     assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993
     assert x[x.exit == 0].groupby(x.time // 86400).size().max() == 1
 
 
 def test_record_file(minutes_file, tmp_path):
     env = {"RECORD": str(tmp_path / "record.csv")}
-    deals = run(build(tmp_path, SCALP[1], InpAutoAtStart="true", InpTotalLoss="99", InpAllSignals="true", InpMaxCost="0"), minutes_file, 1, 0, **env)[1]
+    deals = run(build(tmp_path, SCALP[1], InpAutoAtStart="true", InpTotalLimit="0", InpAllSignals="true", InpMaxCost="0"), minutes_file, 1, 0, **env)[1]
     x, ends = pd.read_csv(env["RECORD"]), deals[deals.exit == 1].reset_index()
     assert len(ends) - 1 <= len(x) <= len(ends) and len(x) > 10
     assert np.allclose(x["Result with costs"], ends.pnl[:len(x)], atol=0.01) and (x.Side == ends.side[:len(x)].map({1: "BUY", -1: "SELL"})).all()
@@ -81,7 +81,7 @@ def test_record_file(minutes_file, tmp_path):
 
 
 def test_loss_limit_counts_both_rules(minutes_file, tmp_path):
-    x = run(build(tmp_path, SCALP[1], InpTotalLoss="0.6", InpAllSignals="true", InpMaxCost="0"), minutes_file)[1]
+    x = run(build(tmp_path, SCALP[1], InpTotalLimit="0.8", InpAllSignals="true", InpMaxCost="0"), minutes_file)[1]
     assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993                               # also with two trades open at once
 
 

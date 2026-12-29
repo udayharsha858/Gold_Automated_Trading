@@ -13,20 +13,51 @@
 //|                                                                  |
 //| DEMO ACCOUNTS ONLY. No profitable edge has been proven.          |
 //| A prop firm's evaluation account can look like a demo account to |
-//| MT5, so accounts with "bright" in their name get signals only.   |
+//| MT5, so accounts of known prop firms get signals only.            |
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.12"
+#property version   "1.20"
 
 #include <Trade/Trade.mqh>
 
+enum ENUM_DAY_FROM
+  {
+   DAY_HIGHER,     // The higher of balance and equity
+   DAY_BALANCE,    // Balance
+   DAY_EQUITY      // Equity
+  };
+enum ENUM_DAY_SIZE
+  {
+   SIZE_START,     // % of the starting balance
+   SIZE_DAY        // % of the amount at the start of the day
+  };
+enum ENUM_TOTAL_TYPE
+  {
+   TOTAL_FIXED,         // Fixed, from the starting balance
+   TOTAL_TRAIL_BALANCE, // Trailing, from the highest balance at the end of a day
+   TOTAL_TRAIL_EQUITY   // Trailing, from the highest equity at any moment
+  };
+
+input group "PROP FIRM RULES: copy these from your firm (now: BrightFunded 2-Step Bright)"
+input double InpStartBalance  = 0;      // Starting balance of the account ($, 0 = the balance when the bot first runs)
+input double InpDailyLimit    = 4.0;    // Firm's daily loss limit (%, 0 = none)
+input ENUM_DAY_FROM InpDailyFrom = DAY_HIGHER;    // Daily limit is counted from this, at the start of the day
+input ENUM_DAY_SIZE InpDailyOf   = SIZE_START;    // Size of the daily limit
+input int    InpResetHour     = 1;      // Firm's new day starts at this hour, in broker time
+input int    InpResetMinute   = 0;      // and this minute
+input double InpTotalLimit    = 8.0;    // Firm's total loss limit (%, 0 = none)
+input ENUM_TOTAL_TYPE InpTotalType = TOTAL_FIXED; // Total limit: fixed or trailing
+input bool   InpTrailStops    = false;  // A trailing limit stops rising at the starting balance
+input double InpHighest       = 0;      // Trailing: highest balance or equity so far ($, 0 = the bot keeps track)
+input double InpSafety        = 25.0;   // Safety margin: stop this much before each limit (% of the limit)
+input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
 input double InpRiskPercent   = 0.25;   // Risk per trade (% of balance), at most 1
+input int    InpHoldSeconds   = 60;     // Minimum trade duration (seconds). Only the stop loss or the loss limits close sooner
+
+input group "TRADING RULES"
 input double InpExtraCost     = 0.28;   // Commission and slippage per ounce, for the lot size ($)
 input double InpMaxCost       = 8.0;    // Skip a trade whose costs are more than this share of its stop (%, 0 = off)
-input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
-input double InpDailyLoss     = 3.0;    // No new trade if the day could lose this much (%)
-input double InpTotalLoss     = 6.0;    // No new trade if the account could lose this much from its start (%)
 input double InpStretch       = 1.17;   // Signal: distance from the 7-candle average (ATR 14)
 input double InpLevelAtr      = 2.5;    // D, the distance from the signal to SL1 (x ATR 200)
 input double InpStopAt        = 2.1;    // Stop loss (x D, SL2 is 2)
@@ -34,9 +65,10 @@ input bool   InpUseDi         = true;   // No trade when ADX and the DI lines ar
 input double InpAdxLevel      = 25.0;   // ADX level from which the DI lines count
 input bool   InpWithTrend     = false;  // Only signals with the 30m and 1h trend
 input int    InpMostCandles   = 460;    // Give up after this many 15m candles (460 = five trading days)
-input int    InpHoldSeconds   = 60;     // No profit taking before this many seconds
+
+input group "BOT"
 input bool   InpAutoAtStart   = false;  // Start with auto trading ON
-input bool   InpResetSafety   = false;  // Count the total loss from today's balance
+input bool   InpResetSafety   = false;  // Forget the saved starting balance and highest value and start again from today's balance
 input bool   InpPhoneAlerts   = false;  // Send alerts to the MT5 phone app
 input long   InpMagic         = 20261232; // Bot id
 
@@ -47,6 +79,7 @@ bool     g_signalOnly = false;
 string   g_baseName;
 string   g_dayName;
 string   g_startName;
+string   g_peakName;
 string   g_fromName;
 string   g_sizeName;
 string   g_timeName;
@@ -56,6 +89,7 @@ string   g_noteName;
 string   g_sentName;                     // 1 once the order of the waiting signal was sent
 ulong    g_lastExit = 0;
 double   g_lastEquity = 0;
+double   g_lastBalance = 0;
 string   g_status = "";
 string   g_lastAlert = "";
 string   g_trendText = "";
@@ -108,21 +142,22 @@ int OnInit()
       Alert("GoldScalpSl1Demo needs a hedging account, so that its trade stays separate from other trades.");
       return(INIT_FAILED);
      }
-   if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpMaxCost < 0 || InpDailyProfit < 0 || InpDailyLoss <= 0 || InpTotalLoss <= 0 ||
+   if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpMaxCost < 0 || InpDailyProfit < 0 || InpStartBalance < 0 || InpHighest < 0 ||
+      InpDailyLimit < 0 || InpDailyLimit >= 100 || InpTotalLimit < 0 || InpTotalLimit >= 100 || InpSafety < 0 || InpSafety >= 100 ||
+      InpResetHour < 0 || InpResetHour > 23 || InpResetMinute < 0 || InpResetMinute > 59 ||
       InpStretch <= 0 || InpAdxLevel < 0 || InpLevelAtr <= 0 || InpStopAt <= 1 || InpMostCandles < 1 || InpMostCandles > 1000 || InpHoldSeconds < 0)
      {
       Alert("GoldScalpSl1Demo: a setting is out of range.");
       return(INIT_PARAMETERS_INCORRECT);
      }
-   string firm = AccountInfoString(ACCOUNT_COMPANY) + " " + AccountInfoString(ACCOUNT_SERVER);
-   StringToUpper(firm);
-   g_signalOnly = (StringFind(firm, "BRIGHT") >= 0);
+   g_signalOnly = PropAccount();
    g_trade.SetExpertMagicNumber((ulong)InpMagic);
    g_trade.SetTypeFillingBySymbol(_Symbol);
    g_auto = !g_signalOnly && (g_tester || InpAutoAtStart);
    g_baseName = "GSL_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + IntegerToString(InpMagic);
    g_dayName = g_baseName + "_day";
    g_startName = g_baseName + "_start";
+   g_peakName = g_baseName + "_peak";
    g_fromName = g_baseName + "_from";
    g_sizeName = g_baseName + "_size";
    g_timeName = g_baseName + "_time";
@@ -130,8 +165,12 @@ int OnInit()
    g_sideName = g_baseName + "_side";
    g_noteName = g_baseName + "_trend";
    g_sentName = g_baseName + "_sent";
-   if(InpResetSafety || !GlobalVariableCheck(g_baseName))
+   if(InpResetSafety && AccountInfoDouble(ACCOUNT_BALANCE) > 0)
+     {
       GlobalVariableSet(g_baseName, AccountInfoDouble(ACCOUNT_BALANCE));
+      GlobalVariableSet(g_peakName, MathMax(StartBalance(), InpHighest));
+      GlobalVariableSet(g_dayName, 0);
+     }
    if(!g_tester)
      {
       DrawButton();
@@ -183,6 +222,17 @@ void Sync()
       return;
    g_nextSync = now + 1;
    ulong ticket = FindPosition();
+   if(LimitReached() && (ticket != 0 || FindOrder() != 0 || Waiting() != 0))
+     {
+      g_closeWhy = "loss limit too close";
+      if(ticket != 0 && !g_trade.PositionClose(ticket))
+         g_status = "Change refused: " + g_trade.ResultRetcodeDescription();
+      ulong order = FindOrder();
+      if(order != 0)
+         g_trade.OrderDelete(order);
+      GlobalVariableSet(g_sideName, 0);
+      ticket = FindPosition();
+     }
    if(ticket != 0)
       Manage(ticket, now);
    else if(FindOrder() != 0 || Waiting() != 0)
@@ -198,18 +248,115 @@ void Sync()
   }
 
 //+------------------------------------------------------------------+
-//| Remember the account's equity at the start of each server day    |
+//| Remember balance and equity at the start of each firm day, and   |
+//| the highest value for a trailing limit                           |
 //+------------------------------------------------------------------+
 void TrackDay(const datetime now)
   {
-   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
-   double midnight = (double)(now - now % 86400);
-   if(!GlobalVariableCheck(g_dayName) || GlobalVariableGet(g_dayName) != midnight)
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY), balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   if(balance <= 0)
+      return;                                          // not connected yet
+   if(!GlobalVariableCheck(g_baseName))
+      GlobalVariableSet(g_baseName, balance);
+   if(!GlobalVariableCheck(g_peakName))
+      GlobalVariableSet(g_peakName, MathMax(StartBalance(), MathMax(balance, InpHighest)));
+   datetime started = now - (now - InpResetHour * 3600 - InpResetMinute * 60) % 86400;
+   if(!GlobalVariableCheck(g_dayName) || GlobalVariableGet(g_dayName) != (double)started)
      {
-      GlobalVariableSet(g_dayName, midnight);
-      GlobalVariableSet(g_startName, g_lastEquity > 0 ? g_lastEquity : equity);
+      double before = balance - ResultSince(started, now);        // right also if MT5 was closed at the start of the day
+      double floating = (g_lastEquity > 0) ? g_lastEquity - g_lastBalance : equity - balance;
+      GlobalVariableSet(g_dayName, (double)started);
+      GlobalVariableSet(g_dayName + "_balance", before);
+      GlobalVariableSet(g_startName, before + floating);
+      if(InpTotalType == TOTAL_TRAIL_BALANCE)
+         GlobalVariableSet(g_peakName, MathMax(GlobalVariableGet(g_peakName), before));
      }
+   if(InpTotalType == TOTAL_TRAIL_EQUITY)
+      GlobalVariableSet(g_peakName, MathMax(GlobalVariableGet(g_peakName), equity));
    g_lastEquity = equity;
+   g_lastBalance = balance;
+  }
+
+// What every trade on the account has added to the balance since then, costs included
+double ResultSince(const datetime from, const datetime now)
+  {
+   double sum = 0;
+   if(!HistorySelect(from, now + 60))
+      return(0);
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0 || HistoryDealGetInteger(deal, DEAL_TIME) < from)
+         continue;
+      long type = HistoryDealGetInteger(deal, DEAL_TYPE);
+      if(type == DEAL_TYPE_BUY || type == DEAL_TYPE_SELL)
+         sum += HistoryDealGetDouble(deal, DEAL_PROFIT) + HistoryDealGetDouble(deal, DEAL_SWAP) + HistoryDealGetDouble(deal, DEAL_COMMISSION);
+     }
+   return(sum);
+  }
+
+double StartBalance()
+  {
+   return(InpStartBalance > 0 ? InpStartBalance : GlobalVariableGet(g_baseName));
+  }
+
+//+------------------------------------------------------------------+
+//| Equity at which the account breaks the firm's limit, and the     |
+//| higher one at which the bot stops: with_margin = true            |
+//+------------------------------------------------------------------+
+double DailyFloor(const bool with_margin)
+  {
+   if(InpDailyLimit <= 0)
+      return(0);
+   double balance = GlobalVariableGet(g_dayName + "_balance"), equity = GlobalVariableGet(g_startName);
+   double from = (InpDailyFrom == DAY_BALANCE) ? balance : (InpDailyFrom == DAY_EQUITY) ? equity : MathMax(balance, equity);
+   double room = (InpDailyOf == SIZE_START ? StartBalance() : from) * InpDailyLimit / 100.0;
+   return(from - room * (with_margin ? 1.0 - InpSafety / 100.0 : 1.0));
+  }
+
+double TotalFloor(const bool with_margin)
+  {
+   if(InpTotalLimit <= 0)
+      return(0);
+   double start = StartBalance(), room = start * InpTotalLimit / 100.0;
+   double level = start - room;
+   if(InpTotalType != TOTAL_FIXED)
+     {
+      level = MathMax(GlobalVariableGet(g_peakName), InpHighest) - room;
+      if(InpTrailStops)
+         level = MathMin(level, start);
+     }
+   return(level + (with_margin ? room * InpSafety / 100.0 : 0));
+  }
+
+double SafetyFloor()
+  {
+   return(MathMax(DailyFloor(true), TotalFloor(true)));
+  }
+
+// Whether the account is at the safety floor now, with the open profit and loss of every trade on it
+bool LimitReached()
+  {
+   return(AccountInfoDouble(ACCOUNT_BALANCE) > 0 && AccountInfoDouble(ACCOUNT_EQUITY) <= SafetyFloor());
+  }
+
+string LimitText()
+  {
+   string daily = (InpDailyLimit > 0) ? StringFormat("%.2f today (firm %.2f)", DailyFloor(true), DailyFloor(false)) : "no daily limit";
+   string total = (InpTotalLimit > 0) ? StringFormat("%.2f in total (firm %.2f)", TotalFloor(true), TotalFloor(false)) : "no total limit";
+   return(StringFormat("Equity %.2f. Bot stops at ", AccountInfoDouble(ACCOUNT_EQUITY)) + daily + ", " + total);
+  }
+
+// Prop accounts often look like demo accounts to MT5
+bool PropAccount()
+  {
+   string firm = AccountInfoString(ACCOUNT_COMPANY) + " " + AccountInfoString(ACCOUNT_SERVER);
+   string words[8] = {"BRIGHT", "FUNDED", "FUNDING", "PROP", "FTMO", "5ERS", "CHALLENGE", "EVALUATION"};
+   StringToUpper(firm);
+   for(int i = 0; i < 8; i++)
+      if(StringFind(firm, words[i]) >= 0)
+         return(true);
+   return(false);
   }
 
 double DayTarget()
@@ -593,7 +740,7 @@ void Place(const int side)
      }
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
    double after = balance * (1.0 - InpRiskPercent / 100.0) - OpenRisk();
-   if(after < GlobalVariableGet(g_startName) * (1.0 - InpDailyLoss / 100.0) || after < GlobalVariableGet(g_baseName) * (1.0 - InpTotalLoss / 100.0))
+   if(after < SafetyFloor())
      {
       g_status = "SAFETY STOP: the loss limit is too close, no new trade";
       Notify(g_status);
@@ -794,6 +941,7 @@ string Record()
   {
    double sum = 0;
    int won[2], all[2];
+   int early = 0;
    won[0] = 0;
    won[1] = 0;
    all[0] = 0;
@@ -821,12 +969,15 @@ string Record()
                          HistoryDealGetDouble(end, DEAL_COMMISSION) + HistoryDealGetDouble(start, DEAL_COMMISSION);
          all[kind]++;
          sum += result;
+         if(HistoryDealGetInteger(end, DEAL_TIME) - HistoryDealGetInteger(start, DEAL_TIME) < InpHoldSeconds)
+            early++;
          if(result > 0)
             won[kind]++;
          break;
         }
      }
-   return(StringFormat("Won with the trend %d of %d, not with it %d of %d. Total %.2f", won[0], all[0], won[1], all[1], sum));
+   return(StringFormat("Won with the trend %d of %d, not with it %d of %d. Total %.2f", won[0], all[0], won[1], all[1], sum) +
+          StringFormat("\nClosed before %d seconds: %d", InpHoldSeconds, early));
   }
 
 //+------------------------------------------------------------------+
@@ -859,18 +1010,19 @@ void SaveRecord()
       if(file == INVALID_HANDLE)
          return;                                       // open in another program: try again later
       if(FileSize(file) == 0)
-         FileWriteString(file, "Rule,Opened (broker time),Closed (broker time),Side,Lots,Entry,Exit,Result with costs,Note at entry,Why it closed\r\n");
+         FileWriteString(file, "Rule,Opened (broker time),Closed (broker time),Side,Lots,Entry,Exit,Result with costs,Note at entry,Why it closed,Seconds held,Closed before the minimum\r\n");
       FileSeek(file, 0, SEEK_END);
       double result = HistoryDealGetDouble(end, DEAL_PROFIT) + HistoryDealGetDouble(end, DEAL_SWAP) +
                       HistoryDealGetDouble(end, DEAL_COMMISSION) + HistoryDealGetDouble(start, DEAL_COMMISSION);
       string note = HistoryDealGetString(start, DEAL_COMMENT), why = CloseWhy(end);
+      int held = (int)(HistoryDealGetInteger(end, DEAL_TIME) - HistoryDealGetInteger(start, DEAL_TIME));
       StringReplace(note, ",", " ");
       StringReplace(why, ",", " ");
-      FileWriteString(file, StringFormat("SL1 touch,%s,%s,%s,%.2f,%s,%s,%.2f,%s,%s\r\n",
+      FileWriteString(file, StringFormat("SL1 touch,%s,%s,%s,%.2f,%s,%s,%.2f,%s,%s,%d,%s\r\n",
                                          TimeToString((datetime)HistoryDealGetInteger(start, DEAL_TIME)), TimeToString((datetime)HistoryDealGetInteger(end, DEAL_TIME)),
                                          HistoryDealGetInteger(start, DEAL_TYPE) == DEAL_TYPE_BUY ? "BUY" : "SELL", HistoryDealGetDouble(end, DEAL_VOLUME),
                                          DoubleToString(HistoryDealGetDouble(start, DEAL_PRICE), _Digits), DoubleToString(HistoryDealGetDouble(end, DEAL_PRICE), _Digits),
-                                         result, note, why));
+                                         result, note, why, held, held < InpHoldSeconds ? "YES" : "no"));
       FileClose(file);
       GlobalVariableSet(savedName, (double)end);
      }
@@ -894,7 +1046,7 @@ void Show()
    if(deal != g_lastExit || g_record == "")
       g_record = Record();
    g_lastExit = deal;
-   Comment("\n\n\n\nGold SL1 touch, DEMO only, not proven\nTrend: ", g_trendText, "\n", g_costText, "\n", g_status, g_levelText == "" ? "" : "\n" + g_levelText,
+   Comment("\n\n\n\nGold SL1 touch, DEMO only, not proven\nTrend: ", g_trendText, "\n", LimitText(), "\n", g_costText, "\n", g_status, g_levelText == "" ? "" : "\n" + g_levelText,
            last == "" ? "" : "\n" + last, "\n", g_record, warn);
   }
 
