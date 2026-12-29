@@ -148,7 +148,7 @@ def account(x: pd.DataFrame, r: np.ndarray, risk: float, calendar: np.ndarray, c
             took.append(won + 1)
     return {"risk_%": risk * 100, "days_2%": round((g >= 0.02 - 1e-9).mean() * 100, 1), "days_3%": round((g >= cap - 1e-9).mean() * 100, 1),
             "days_-2%": round((g <= -0.02).mean() * 100, 1), "average_day_%": round(g.mean() * 100, 3), "accounts": len(ends),
-            "reached_+8%": round(np.mean(ends) * 100), "lost_first": round(100 - np.mean(ends) * 100), "days_to_+8%": int(np.median(took)) if took else None}
+            "reached_+8%": sum(ends), "lost_first": len(ends) - sum(ends), "days_to_+8%": int(np.median(took)) if took else None}
 
 
 def test(chart: str) -> tuple[list, list]:
