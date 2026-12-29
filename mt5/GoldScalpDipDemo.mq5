@@ -7,6 +7,7 @@
 //| Two rules, each with one trade at a time and its own bot id:     |
 //|   trend: signals with the 30m and 1h trend                       |
 //|   other: all other signals. Off unless InpAllSignals is true.    |
+//| A signal is skipped when costs are over 8% of the stop distance. |
 //|                                                                  |
 //| DEMO ACCOUNTS ONLY. No profitable edge has been proven.          |
 //| A prop firm's evaluation account can look like a demo account to |
@@ -14,12 +15,13 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.10"
+#property version   "1.11"
 
 #include <Trade/Trade.mqh>
 
 input double InpRiskPercent   = 0.25;   // Risk per trade (% of balance), at most 1
 input double InpExtraCost     = 0.28;   // Commission and slippage per ounce, for the lot size ($)
+input double InpMaxCost       = 8.0;    // Skip a trade whose costs are more than this share of its stop (%, 0 = off)
 input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
 input double InpDailyLoss     = 3.0;    // No new trade if the day could lose this much (%)
 input double InpTotalLoss     = 6.0;    // No new trade if the account could lose this much from its start (%)
@@ -48,6 +50,7 @@ double   g_lastEquity = 0;
 string   g_status[2];
 string   g_lastAlert = "";
 string   g_trendText = "";
+string   g_costText = "";
 string   g_signText = "";
 string   g_closeWhy[2];
 string   g_record = "";
@@ -93,7 +96,7 @@ int OnInit()
       Alert("Please use GoldScalpDipDemo on a 5 minute or 15 minute chart.");
       return(INIT_FAILED);
      }
-   if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpDailyProfit < 0 || InpDailyLoss <= 0 || InpTotalLoss <= 0 ||
+   if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpMaxCost < 0 || InpDailyProfit < 0 || InpDailyLoss <= 0 || InpTotalLoss <= 0 ||
       InpStretch <= 0 || InpStopAtr <= 0 || InpCover < 0 || InpPerDay < 1 || InpHoldSeconds < 0 || InpServerAhead < 0 || InpServerAhead > 14)
      {
       Alert("GoldScalpDipDemo: a setting is out of range.");
@@ -567,6 +570,7 @@ void LookForEntry(const datetime now)
       return;
      }
    g_doneCandle[g_rule] = c.ended;
+   bool costly = TooCostly(c.risk);
    g_trendText = "30m " + Word(side30) + ", 1h " + Word(side60);
    int trend = (side30 == side60) ? side30 : 0;
    g_signText = (trend == 0) ? "" : "Signs with the trend:" + Signs(c, trend);
@@ -588,6 +592,12 @@ void LookForEntry(const datetime now)
       g_status[g_rule] = (g_rule == 1) ? "WAIT for a signal" : (trend > 0) ? "WAIT for a BUY dip" : "WAIT for a SELL jump";
       return;
      }
+   if(costly)
+     {
+      g_status[g_rule] = "Signal skipped. " + g_costText;
+      Print(TimeToString(c.ended), " ", g_status[g_rule]);
+      return;
+     }
    if(now - c.ended > LATE)
      {
       g_status[g_rule] = "Signal is too old, skipped";
@@ -605,6 +615,20 @@ void LookForEntry(const datetime now)
       return;
      }
    Enter(side, c.risk, now, Signs(c, side));
+  }
+
+//+------------------------------------------------------------------+
+//| Whether spread, commission and slippage take too much of a stop  |
+//| this far away. Uses the broker's spread at this moment           |
+//+------------------------------------------------------------------+
+bool TooCostly(const double distance)
+  {
+   double cost = SymbolInfoDouble(_Symbol, SYMBOL_ASK) - SymbolInfoDouble(_Symbol, SYMBOL_BID) + InpExtraCost;
+   double share = (distance > 0) ? 100.0 * cost / distance : 100.0;
+   g_costText = StringFormat("Cost %.2f is %.1f%% of a %.2f stop", cost, share, distance);
+   if(InpMaxCost > 0)
+      g_costText += StringFormat(", limit %.1f%%", InpMaxCost);
+   return(InpMaxCost > 0 && share > InpMaxCost);
   }
 
 string Word(const int side)
@@ -917,7 +941,7 @@ void Show()
    if(deal != g_lastExit || g_record == "")
       g_record = Record();
    g_lastExit = deal;
-   Comment("\n\n\n\nGold scalp, DEMO only, not proven\nTrend: ", g_trendText, "\nTrend rule: ", g_status[0], "\nOther rule: ", g_rules == 2 ? g_status[1] : g_status[1] == "" ? "OFF" : "OFF. " + g_status[1], g_signText == "" ? "" : "\n" + g_signText, last == "" ? "" : "\n" + last,
+   Comment("\n\n\n\nGold scalp, DEMO only, not proven\nTrend: ", g_trendText, "\n", g_costText, "\nTrend rule: ", g_status[0], "\nOther rule: ", g_rules == 2 ? g_status[1] : g_status[1] == "" ? "OFF" : "OFF. " + g_status[1], g_signText == "" ? "" : "\n" + g_signText, last == "" ? "" : "\n" + last,
            "\n", g_record,
            "\nCheck: New York time now should be ", StringFormat("%02d:%02d", (int)(((DayTime(TimeCurrent()) + DAY - 7 * 3600) % DAY) / 3600), (int)((TimeCurrent() % 3600) / 60)), warn);
   }

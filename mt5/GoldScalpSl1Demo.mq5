@@ -9,19 +9,21 @@
 //| cancelled when price reaches TP1 first.                          |
 //| No order waits while ADX and the DI lines are against the trade. |
 //| If price touches SL1 then, the signal is dropped.                |
+//| A signal is skipped when costs are over 8% of the stop distance. |
 //|                                                                  |
-//| DEMO ACCOUNTS ONLY. This rule lost over 2009-2026.               |
+//| DEMO ACCOUNTS ONLY. No profitable edge has been proven.          |
 //| A prop firm's evaluation account can look like a demo account to |
 //| MT5, so accounts with "bright" in their name get signals only.   |
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.11"
+#property version   "1.12"
 
 #include <Trade/Trade.mqh>
 
 input double InpRiskPercent   = 0.25;   // Risk per trade (% of balance), at most 1
 input double InpExtraCost     = 0.28;   // Commission and slippage per ounce, for the lot size ($)
+input double InpMaxCost       = 8.0;    // Skip a trade whose costs are more than this share of its stop (%, 0 = off)
 input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
 input double InpDailyLoss     = 3.0;    // No new trade if the day could lose this much (%)
 input double InpTotalLoss     = 6.0;    // No new trade if the account could lose this much from its start (%)
@@ -57,6 +59,7 @@ double   g_lastEquity = 0;
 string   g_status = "";
 string   g_lastAlert = "";
 string   g_trendText = "";
+string   g_costText = "";
 string   g_levelText = "";
 string   g_closeWhy = "";
 string   g_record = "";
@@ -105,7 +108,7 @@ int OnInit()
       Alert("GoldScalpSl1Demo needs a hedging account, so that its trade stays separate from other trades.");
       return(INIT_FAILED);
      }
-   if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpDailyProfit < 0 || InpDailyLoss <= 0 || InpTotalLoss <= 0 ||
+   if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpMaxCost < 0 || InpDailyProfit < 0 || InpDailyLoss <= 0 || InpTotalLoss <= 0 ||
       InpStretch <= 0 || InpAdxLevel < 0 || InpLevelAtr <= 0 || InpStopAt <= 1 || InpMostCandles < 1 || InpMostCandles > 1000 || InpHoldSeconds < 0)
      {
       Alert("GoldScalpSl1Demo: a setting is out of range.");
@@ -491,6 +494,7 @@ void LookForEntry(const datetime now)
       return;
      }
    g_doneCandle = c.ended;
+   bool costly = TooCostly((InpStopAt - 1.0) * c.size);
    g_trendText = "30m " + Word(side30) + ", 1h " + Word(side60);
    int trend = (side30 == side60) ? side30 : 0;
    int side = (c.away < -InpStretch && c.awayBefore >= -InpStretch) ? 1 : (c.away > InpStretch && c.awayBefore <= InpStretch) ? -1 : 0;
@@ -507,6 +511,12 @@ void LookForEntry(const datetime now)
       g_status = "Signal is not with the 30m and 1h trend, skipped";
       return;
      }
+   if(costly)
+     {
+      g_status = "Signal skipped. " + g_costText;
+      Print(TimeToString(c.ended), " ", g_status);
+      return;
+     }
    if(now - c.ended > LATE)
      {
       g_status = "Signal is too old, skipped";
@@ -519,6 +529,20 @@ void LookForEntry(const datetime now)
       return;
      }
    Enter(side, c, trend == side ? "with" : trend == -side ? "against" : "unclear");
+  }
+
+//+------------------------------------------------------------------+
+//| Whether spread, commission and slippage take too much of a stop  |
+//| this far away. Uses the broker's spread at this moment           |
+//+------------------------------------------------------------------+
+bool TooCostly(const double distance)
+  {
+   double cost = SymbolInfoDouble(_Symbol, SYMBOL_ASK) - SymbolInfoDouble(_Symbol, SYMBOL_BID) + InpExtraCost;
+   double share = (distance > 0) ? 100.0 * cost / distance : 100.0;
+   g_costText = StringFormat("Cost %.2f is %.1f%% of a %.2f stop", cost, share, distance);
+   if(InpMaxCost > 0)
+      g_costText += StringFormat(", limit %.1f%%", InpMaxCost);
+   return(InpMaxCost > 0 && share > InpMaxCost);
   }
 
 string Word(const int side)
@@ -870,7 +894,7 @@ void Show()
    if(deal != g_lastExit || g_record == "")
       g_record = Record();
    g_lastExit = deal;
-   Comment("\n\n\n\nGold SL1 touch, DEMO only, lost in our long test\nTrend: ", g_trendText, "\n", g_status, g_levelText == "" ? "" : "\n" + g_levelText,
+   Comment("\n\n\n\nGold SL1 touch, DEMO only, not proven\nTrend: ", g_trendText, "\n", g_costText, "\n", g_status, g_levelText == "" ? "" : "\n" + g_levelText,
            last == "" ? "" : "\n" + last, "\n", g_record, warn);
   }
 

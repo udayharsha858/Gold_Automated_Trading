@@ -12,7 +12,11 @@ from .scalp_v2 import PERIODS
 
 VERSIONS = {"now": (0, 0), "no allowance": (0, -0.2), "+ spread": (0.2, 0.2), "+ all costs": (0.48, 0.48), "skip": (0, 0)}
 SPANS = {"2009-2018": PERIODS["2009-2018"], "2019-2026": PERIODS["2019-2026"], "2022-2026": ("2022-01-01", PERIODS["all"][1]), "2009-2026": PERIODS["all"]}
-LEAST = 0.48 / 0.08
+
+
+def cheap(d: pd.DataFrame, signal: str, distance: pd.Series, cost: float = 0.48, share: float = 0.08) -> pd.DataFrame:
+    """Leave out the signals whose costs are over this share of the stop distance."""
+    return d.assign(**{signal: np.where(distance >= cost / share, d[signal], 0)})
 
 
 def test(rule: str) -> list:
@@ -22,7 +26,7 @@ def test(rule: str) -> list:
     signal, distance = ("dip", d.R) if trend else ("lux", d.R * (levels_filter.STOP - 1))
     rows, trades = [], {}
     for name, wider in VERSIONS.items():
-        e = d.assign(**{signal: np.where(distance >= LEAST, d[signal], 0)}) if name == "skip" else d
+        e = cheap(d, signal, distance) if name == "skip" else d
         x = luxlayout.simulate(m, e, "dip", "move", wider) if trend else levels_filter.simulate(m, e, "di", "tp2", wider)
         x["r"], x["gross"], x["when"] = results(x, "bright")[0], (x.exit - x.entry) * x.side, pd.to_datetime(x.entry_time, unit="s")
         x["lost"] = x.why.str.startswith("stop") & (x.gross < 0)

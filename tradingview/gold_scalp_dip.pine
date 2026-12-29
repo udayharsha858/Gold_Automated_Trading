@@ -9,6 +9,7 @@
 //   reaching 55. Everything closes at 16:30 New York. Only the stop loss can close a trade before its first candle ends.
 // Equal highs and lows, CHoCH and trend line breaks are drawn and written on each trade. They do not change the trades: together they lost in
 //   our test (docs/bias_test_results.md), and the record shows whether they help on new prices.
+// Costs: no trade when spread, commission and slippage are over 8% of the stop distance (docs/spread_stop_test_results.md).
 // Costs on the chart: 0.25 per ounce per fill = half of a 0.30 spread plus 0.10 slippage. That is close to BrightFunded's.
 strategy("Gold scalp: trend dip (demo only)", overlay = true, initial_capital = 1000000, margin_long = 5, margin_short = 5,
      commission_type = strategy.commission.cash_per_contract, commission_value = 0.25, max_labels_count = 500, max_lines_count = 500,
@@ -83,6 +84,7 @@ stretch     = input.float(1.17, "Entry: distance from the 7-candle EMA (ATR)", m
 stopAtr     = input.float(2.5, "Stop loss (x ATR 200)", minval = 0.5, step = 0.1, group = RULES, display = display.none)
 perDay      = input.int(5, "Most trades a day", minval = 1, maxval = 20, group = RULES, display = display.none)
 allowShort  = input.bool(true, "Allow sell trades", group = RULES, display = display.none)
+maxCost     = input.float(8.0, "Skip when costs are over this share of the stop (%, 0 = off)", minval = 0, step = 0.5, group = RULES, tooltip = "Costs are the spread, commission and slippage of the account chosen above.", display = display.none)
 dayProfit   = input.float(3.0, "Close the day at this profit (% of equity, 0 = off)", minval = 0, step = 0.5, group = RULES, display = display.none)
 COVER = 0.50     // profit per ounce that pays for the trade's costs
 
@@ -152,6 +154,7 @@ dayDone = dayProfit > 0 and pos == 0 and bankedEquity >= dayGoal * 0.9995
 // What the entry and the exit look at
 atr = ta.rma(ta.tr(true), 14)
 risk = stopAtr * ta.rma(ta.tr(true), 200)
+cheap = maxCost == 0 or cost / risk * 100 <= maxCost
 mean = ta.ema(close, 7)
 away = (close - mean) / atr
 dip = trend == 1 and away < -stretch and nz(away[1]) >= -stretch
@@ -206,7 +209,7 @@ newsTime = skipNews and (math.abs(endMin - 930) <= 5 or math.abs(endMin - 1020) 
 free = pos == 0 or closing
 allowed = chartOk and trend != 0 and (trend == 1 or allowShort) and bar_index > 400 and not dayDone and not dayStopped and not totalStopped
 orderSide := 0
-if allowed and not newsTime and free and inHours(endMin) and tradesToday < perDay
+if allowed and cheap and not newsTime and free and inHours(endMin) and tradesToday < perDay
     orderSide := dip ? 1 : jump ? -1 : 0
 if orderSide != 0
     tradesToday += 1
@@ -420,7 +423,7 @@ ago(int t) =>
     hours < 1 ? "just now" : hours < 48 ? str.tostring(hours) + " hours ago" : str.tostring(math.round(hours / 24)) + " days ago"
 
 // What to do now, for trading by hand
-watching = allowed and pos == 0 and orderSide == 0 and inHours(clock(time_close) + timeframe.multiplier) and tradesToday < perDay
+watching = allowed and cheap and pos == 0 and orderSide == 0 and inHours(clock(time_close) + timeframe.multiplier) and tradesToday < perDay
 isUp = pos != 0 and not closing ? pos > 0 : orderSide != 0 ? orderSide == 1 : trend == 1
 holding = pos != 0 and not closing
 word = isUp ? "BUY" : "SELL"
@@ -429,13 +432,14 @@ nowEntry = orderSide != 0 ? close : holding ? strategy.position_avg_price : watc
 nowStop = holding or orderSide != 0 ? stopLevel : watching ? nowEntry - (isUp ? risk : -risk) : na
 usable = chartOk and goldChart
 caution = not usable
-action = not chartOk ? "USE 5m OR 15m" : not goldChart ? "MADE FOR GOLD" : orderSide != 0 ? word + " NOW" : holding ? "HOLD " + word : closing ? "CLOSE NOW" : dayDone ? "DONE FOR TODAY" : totalStopped ? "STOP: ACCOUNT LOSS LIMIT" : dayStopped ? "STOP: DAY LOSS LIMIT" : watching ? "WAIT for " + word + (isUp ? " dip" : " jump") : "WAIT"
+action = not chartOk ? "USE 5m OR 15m" : not goldChart ? "MADE FOR GOLD" : orderSide != 0 ? word + " NOW" : holding ? "HOLD " + word : closing ? "CLOSE NOW" : dayDone ? "DONE FOR TODAY" : totalStopped ? "STOP: ACCOUNT LOSS LIMIT" : dayStopped ? "STOP: DAY LOSS LIMIT" : watching ? "WAIT for " + word + (isUp ? " dip" : " jump") : allowed and not cheap ? "WAIT: costs too high for the stop" : "WAIT"
 actionColor = caution ? warnColor : not holding and orderSide == 0 ? color.gray : isUp ? buyColor : sellColor
 advice = "Demo only: this rule is not proven.\n" + (not usable ? "Use a 5m or 15m gold chart." :
      orderSide != 0 ? word + " at the market price now, stop loss " + price(nowStop) + ". No fixed target." :
      holding ? word + " trade is open. Stop loss " + price(nowStop) + ". Hold while it moves; close in profit when this says CLOSE NOW." :
      closing ? "Movement is weak or the day is over: close the trade now." :
      watching ? word + " only if a candle closes " + (isUp ? "below" : "above") + " about " + price(nowEntry) + "." :
+     allowed and not cheap ? "No trade now. Costs are " + str.tostring(cost / risk * 100, "0.0") + "% of the stop distance, the limit is " + str.tostring(maxCost) + "%." :
      "No trade now. Trades start 3 am to 12 pm New York, with the 30m and 1h trend.")
 todayStart = lastOfDay ? nz(dayStart[1], dayStart) : dayStart
 
@@ -500,7 +504,7 @@ if lastRun and showPanel
     add(dOpen, "Open trade", pos == 0 ? "-" : signed(strategy.openprofit / (strategy.equity - strategy.openprofit) * 100), pos == 0 ? INK : strategy.openprofit > 0 ? buyColor : sellColor)
     add(dDay, "Today", signed((strategy.equity / todayStart - 1) * 100) + (dayProfit > 0 ? " (limit +" + str.tostring(dayProfit) + "%)" : ""), INK)
     add((dRisk or tooBig) and usable, "Lot size", na(lots) ? "-" : tooBig ? "TOO BIG: 0.01 lot risks\n" + str.tostring(lotRisk / accountSize * 100, "0.0") + "%, your limit is " + str.tostring(riskPct) + "%" : str.tostring(lots, "0.00") + " (risk $" + str.tostring(lots * 100 * lotRisk, "#,##0") + ")", tooBig ? warnColor : INK)
-    add(dTest, "Our test 2009-2026", timeframe.multiplier == 15 ? "lost, profit factor 0.75\n2024-2026: 0.83" : "lost, profit factor 0.74\n2024-2026: 1.05", warnColor)
+    add(dTest, "Our test 2009-2026", timeframe.multiplier == 15 ? (maxCost > 0 ? "lost, profit factor 0.79\n2024-2026: 0.89" : "lost, profit factor 0.75\n2024-2026: 0.83") : maxCost > 0 ? "not proven, profit factor 1.09\n2024-2026: 1.09" : "lost, profit factor 0.74\n2024-2026: 1.05", warnColor)
     add(true, "Status", "DEMO ONLY, not proven", warnColor)
     count = array.size(titles)
     if count > 0

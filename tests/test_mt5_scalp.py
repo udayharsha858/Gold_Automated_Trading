@@ -21,8 +21,8 @@ def minutes_file(tmp_path_factory):
     return path
 
 
-def run(exe, path, demo=1, tester=1, balance=1e7, *extra, names=("time", "exit", "side", "price", "lots", "pnl"), **env):
-    r = subprocess.run([exe, path, "none", "0", str(demo), str(tester), str(balance), str(FIRST), *extra], capture_output=True, text=True,
+def run(exe, path, demo=1, tester=1, balance=1e7, *extra, names=("time", "exit", "side", "price", "lots", "pnl"), spread="0", **env):
+    r = subprocess.run([exe, path, "none", spread, str(demo), str(tester), str(balance), str(FIRST), *extra], capture_output=True, text=True,
                        env={**os.environ, **env})
     x = pd.read_csv(io.StringIO(r.stdout), header=None, names=list(names)) if r.stdout else None
     return r.returncode, x, r.stderr

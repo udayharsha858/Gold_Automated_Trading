@@ -1,5 +1,5 @@
 //@version=6
-// Uday's SL1 pattern on 15m gold. DEMO ONLY: it lost in our long test. Add it to a gold chart, for example OANDA:XAUUSD. Nothing to set.
+// Uday's SL1 pattern on 15m gold. DEMO ONLY: it is not proven. Add it to a gold chart, for example OANDA:XAUUSD. Nothing to set.
 // Same rules as the "di" entry and "tp2" exit in goldbot/levels_filter.py. Results: docs/sl1_filter_test_results.md.
 // Signal: a candle closes 1.17 ATR(14) away from the 7-candle EMA. Far below is a buy signal, far above a sell signal.
 // Levels: D = 2.5 x ATR(200) at the signal. SL1 and TP1 are 1 D from the signal's close, SL2 and TP2 are 2 D.
@@ -10,6 +10,7 @@
 //   Only the stop loss can close a trade before its first candle ends.
 // The faint lines show the levels of the latest signal, on 5m too, to compare with another indicator. Trades are taken on 15m only.
 // The 30m and 1h trend is written on each trade; it does not filter the trades unless you switch that on.
+// Costs: no trade when spread, commission and slippage are over 8% of the stop distance (docs/spread_stop_test_results.md).
 // Costs on the chart: 0.25 per ounce per fill = half of a 0.30 spread plus 0.10 slippage. That is close to BrightFunded's.
 strategy("Gold scalp: SL1 touch (demo only)", overlay = true, initial_capital = 1000000, margin_long = 5, margin_short = 5,
      commission_type = strategy.commission.cash_per_contract, commission_value = 0.25, max_labels_count = 500, max_lines_count = 500,
@@ -81,6 +82,7 @@ withTrend   = input.bool(false, "Only signals with the 30m and 1h trend", group 
 useDi       = input.bool(true, "Skip when ADX and DI are against the trade", group = RULES, tooltip = "Off gives the plain SL1 rule, which did worse in our test.", display = display.none)
 adxLevel    = input.float(25, "ADX level", minval = 0, step = 1, group = RULES, display = display.none)
 allowShort  = input.bool(true, "Allow sell trades", group = RULES, display = display.none)
+maxCost     = input.float(8.0, "Skip when costs are over this share of the stop (%, 0 = off)", minval = 0, step = 0.5, group = RULES, tooltip = "Costs are the spread, commission and slippage of the account chosen above.", display = display.none)
 dayProfit   = input.float(3.0, "Close the day at this profit (% of equity, 0 = off)", minval = 0, step = 0.5, group = RULES, display = display.none)
 MOST = 460     // candles of 15m in five trading days
 
@@ -148,6 +150,8 @@ dayDone = dayProfit > 0 and pos == 0 and bankedEquity >= dayGoal * 0.9995
 // The signal and its levels
 atr = ta.rma(ta.tr(true), 14)
 D = levelAtr * ta.rma(ta.tr(true), 200)
+costShare = cost / ((stopAt - 1) * D) * 100
+cheap = maxCost == 0 or costShare <= maxCost
 mean = ta.ema(close, 7)
 away = (close - mean) / atr
 signal = bar_index <= 400 ? 0 : away < -stretch and nz(away[1]) >= -stretch ? 1 : away > stretch and nz(away[1]) <= stretch ? -1 : 0
@@ -210,7 +214,7 @@ if pos != 0
 free = setup == 0 and (pos == 0 or closing)
 allowed = chartOk and not dayDone and not dayStopped and not totalStopped
 bool newOrder = false
-if allowed and free and signal != 0 and (signal == 1 or allowShort) and (not withTrend or trend == signal)
+if allowed and cheap and free and signal != 0 and (signal == 1 or allowShort) and (not withTrend or trend == signal)
     newOrder := true
     waiting := true
     ordered := false
@@ -323,13 +327,14 @@ nowEntry = holding ? strategy.position_avg_price : waiting ? sl1 : na
 nowStop = active ? stopLevel : na
 usable = chartOk and goldChart
 caution = not usable
-action = not chartOk ? "LEVELS ONLY: trades need 15m" : not goldChart ? "MADE FOR GOLD" : holding ? "HOLD " + word : closing ? "CLOSE NOW" : waiting and not ordered ? "WAIT: ADX and DI against " + word : waiting ? word + " IF PRICE TOUCHES SL1" : dayDone ? "DONE FOR TODAY" : totalStopped ? "STOP: ACCOUNT LOSS LIMIT" : dayStopped ? "STOP: DAY LOSS LIMIT" : "WAIT for a signal"
+action = not chartOk ? "LEVELS ONLY: trades need 15m" : not goldChart ? "MADE FOR GOLD" : holding ? "HOLD " + word : closing ? "CLOSE NOW" : waiting and not ordered ? "WAIT: ADX and DI against " + word : waiting ? word + " IF PRICE TOUCHES SL1" : dayDone ? "DONE FOR TODAY" : totalStopped ? "STOP: ACCOUNT LOSS LIMIT" : dayStopped ? "STOP: DAY LOSS LIMIT" : not cheap ? "WAIT: costs too high for the stop" : "WAIT for a signal"
 actionColor = caution ? warnColor : not active or waiting and not ordered ? color.gray : isUp ? buyColor : sellColor
-advice = "Demo only: this rule lost in our long test.\n" + (not usable ? "Use a 15m gold chart to trade it." :
+advice = "Demo only: this rule is not proven.\n" + (not usable ? "Use a 15m gold chart to trade it." :
      holding ? word + " trade is open. Stop loss " + price(nowStop) + ", profit at TP2 " + price(tp2) + "." :
      closing ? "Five trading days are over: close the trade now." :
      waiting and not ordered ? "No order now: ADX and DI are against this " + word + ". It is dropped if price touches SL1 " + price(nowEntry) + " like this." :
      waiting ? "Put a " + word + " LIMIT order at SL1 " + price(nowEntry) + ", stop loss " + price(nowStop) + ", profit at " + price(tp2) + ". Delete it if price reaches TP1 " + price(tp1) + " first." :
+     not cheap ? "No trade now. Costs are " + str.tostring(costShare, "0.0") + "% of the stop distance, the limit is " + str.tostring(maxCost) + "%." :
      "No trade now. Wait for the next signal.")
 todayStart = lastOfDay ? nz(dayStart[1], dayStart) : dayStart
 
@@ -408,7 +413,7 @@ if lastRun and showPanel
     add(dOpen, "Open trade", pos == 0 ? "-" : signed(strategy.openprofit / (strategy.equity - strategy.openprofit) * 100), pos == 0 ? INK : strategy.openprofit > 0 ? buyColor : sellColor)
     add(dDay, "Today", signed((strategy.equity / todayStart - 1) * 100) + (dayProfit > 0 ? " (limit +" + str.tostring(dayProfit) + "%)" : ""), INK)
     add((dRisk or tooBig) and usable, "Lot size", na(lots) ? "-" : tooBig ? "TOO BIG: 0.01 lot risks\n" + str.tostring(lotRisk / accountSize * 100, "0.0") + "%, your limit is " + str.tostring(riskPct) + "%" : str.tostring(lots, "0.00") + " (risk $" + str.tostring(lots * 100 * lotRisk, "#,##0") + ")", tooBig ? warnColor : INK)
-    add(dTest, "Our test 2009-2026, 15m", useDi ? "lost, profit factor 0.93\n2024-2026: 1.12" : "lost, profit factor 0.86\n2024-2026: 0.89", warnColor)
+    add(dTest, "Our test 2009-2026, 15m", useDi and maxCost > 0 ? "not proven, profit factor 1.04\n2024-2026: 1.10" : useDi ? "lost, profit factor 0.93\n2024-2026: 1.12" : maxCost > 0 ? "lost, profit factor 0.93\n2024-2026: 0.86" : "lost, profit factor 0.86\n2024-2026: 0.89", warnColor)
     add(true, "Status", "DEMO ONLY, not proven", warnColor)
     count = array.size(titles)
     if count > 0

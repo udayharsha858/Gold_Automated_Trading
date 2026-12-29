@@ -46,16 +46,19 @@ Tested in the simulated MT5 (`tests/test_mt5_scalp.py`). On real 2009-2026 price
 
 # One week demo test: GoldScalpDipDemo.mq5 (5m) and GoldScalpSl1Demo.mq5 (15m)
 
-Two rules are on, each with its own bot id, one trade at a time and 0.25% risk. **Demo only, none is proven.** Expected from our test at BrightFunded costs, 2024-2026:
+Two rules are on, each with its own bot id, one trade at a time and 0.25% risk. **Demo only, none is proven.** Expected from our test at BrightFunded costs, with the 8% cost limit:
 
-| Rule | Bot, chart | Trades a week: usual (range) | Won | Profit factor 2024-2026 | 2009-2026 |
+| Rule | Bot, chart | Trades a week in 2026: usual (range) | Won 2024-2026 | Profit factor 2024-2026 | 2009-2026 |
 |---|---|---|---|---|---|
-| Trend | Dip, 5m | 6 (4 to 10) | 52% | 1.05 | 0.74 |
-| SL1 touch, ADX and DI filter | Sl1, 15m | 3 (1 to 4) | 30% | 1.12 | 0.93 |
-| Both together | | 9 (6 to 13) | 46% | 1.08 | 0.80 |
-| Other, off | Dip, 5m | 15 (11 to 19) | 49% | 0.89 | 0.72 |
+| Trend | Dip, 5m | 6 (3 to 10) | 55% | 1.09 | 1.09 |
+| SL1 touch, ADX and DI filter | Sl1, 15m | 2 (1 to 4) | 30% | 1.10 | 1.04 |
+| Both together | | 8 (5 to 13) | 44% | 1.10 | 1.06 |
 
-Eight of ten weeks ended between -1.1% and +1.8%, and 47% of weeks made money, so one week shows whether the bots work, not whether the rules earn.
+In 2026, eight of ten weeks ended between -0.5% and +1.8%, and half of the weeks made money, so one week shows whether the bots work, not whether the rules earn. The cost limit
+was chosen after seeing which years lost, so these numbers are flattering (`docs/spread_stop_test_results.md`).
+
+**Cost limit, since 29 Dec 2026:** a signal is skipped when the broker's spread at that moment plus `InpExtraCost` ($0.28 for commission and slippage) is over 8% of the stop
+distance. With a $0.20 spread the stop must be at least $6.00 away. The chart shows the present share, and the Experts tab lists each skipped signal. `InpMaxCost` = 0 switches it off.
 
 ## Set up on a Mac
 
@@ -90,4 +93,4 @@ chart) switches it on, for about 15 more trades a week.
 - A new trade is refused if the day could then lose 3% or the account 6%. Closed trades and the open risk of every trade on the account count, whichever bot opened them. The day also ends at +3%.
 
 Tested in the simulated MT5 (`tests/test_mt5_dip.py`, `tests/test_mt5_sl1.py`). On real prices without costs from four half-years, the Trend rule matched all 756 Python trades, and the SL1
-rule 265 of 276; the Other rule was checked on made-up prices only. Not compiled in MetaEditor yet.
+rule 265 of 276; with the cost limit 165 of 165 and 148 of 152; the Other rule was checked on made-up prices only. Not compiled in MetaEditor yet.

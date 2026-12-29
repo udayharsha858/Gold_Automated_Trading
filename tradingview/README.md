@@ -7,12 +7,15 @@
 - `gold_scalp_mtf.pine`: scalping for 5m and 15m with 30m and 1h trend and ADX confirmation, a 60-second hold rule, and our own versions of the features
   on Uday's chart. **Demo only:** it did not pass our tests (`docs/confluence_test_results.md`).
 - `gold_scalp_sl1.pine`: Uday's SL1 pattern, for 15m. Draws SL1, SL2, TP1 and TP2 of the latest signal (on 5m too) and shows D. Buys or sells when price touches SL1, stop just beyond
-  SL2, profit at TP2. Skips the trade when ADX and the DI lines are against it. **Demo only:** profit factor 0.93 over 2009-2026, 1.12 in 2024-2026 with ADX level 25 (`docs/sl1_filter_analysis.md`).
+  SL2, profit at TP2. Skips the trade when ADX and the DI lines are against it. **Demo only:** profit factor 1.04 over 2009-2026, 1.10 in 2024-2026 with the cost limit.
   In PineTS 235 of 244 trades start as in Python and all of those end at the same price. TradingView's editor shows no errors; we have not added it to a chart.
 - `gold_scalp_dip.pine`: **the current scalping demo**, for 5m. Buys dips and sells jumps in the direction of the 30m and 1h trend, holds while the movement is
   strong, and draws equal highs and lows, CHoCH and trend line breaks. Those signs are recorded on each trade but do not change the trades. **Demo only:** profit
-  factor 0.74 over 2009-2026, 1.05 in 2024-2026 (`docs/luxalgo_layout_test_results.md`). In PineTS all 134 trades on 5m and 87 on 15m start as in Python, and all but
+  factor 1.09 over 2009-2026 and in 2024-2026 with the cost limit. In PineTS all 397 trades on 5m since September 2025 are as in Python. Without the limit all 134 trades on 5m and 87 on 15m start as in Python, and all but
   one also close at the same price. TradingView's editor shows no errors; it has not been added to a chart by us.
+
+Both of these skip a trade when spread, commission and slippage of the chosen account are over 8% of the stop distance (`docs/spread_stop_test_results.md`). The setting "Skip when
+costs are over this share of the stop" = 0 switches that off. The script uses the account's usual spread; the MT5 bots use the broker's spread at that moment. The editor check was made before this was added.
 
 1. Open a chart of `OANDA:XAUUSD`.
 2. Open the Pine Editor, delete the sample code, paste the whole script, then save and choose "Add to chart".
