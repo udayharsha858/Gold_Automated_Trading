@@ -1,8 +1,9 @@
 """The SL1 bot's own source in the simulated MT5, against goldbot/levels.py."""
 import numpy as np
 import pandas as pd
+import pytest
 
-from goldbot.levels import simulate
+from goldbot.levels_filter import lines, simulate
 from goldbot.luxlayout import features
 from test_confluence import BARS, M
 from test_mt5 import SCALP, build, pytestmark  # noqa: F401
@@ -11,20 +12,21 @@ from test_mt5_scalp import FIRST, minutes_file, run  # noqa: F401
 OPEN = {"InpDailyProfit": "0", "InpDailyLoss": "50", "InpTotalLoss": "99"}
 
 
-def test_same_trades_as_python(minutes_file, tmp_path):
-    code, deals, _ = run(build(tmp_path, SCALP[2], **OPEN), minutes_file, names=["time", "exit", "side", "price", "lots", "pnl", "note"], M15="1", NOTES="1")
-    d = features(BARS, 900)
-    py = simulate(M, d, "lux", "touch", "tp2", True)
+@pytest.mark.parametrize("entry", ("di", "plain"))
+def test_same_trades_as_python(minutes_file, tmp_path, entry):
+    code, deals, _ = run(build(tmp_path, SCALP[2], **OPEN, InpUseDi="true" if entry == "di" else "false"), minutes_file, names=["time", "exit", "side", "price", "lots", "pnl", "note"], M15="1", NOTES="1")
+    d = lines(features(BARS, 900))
+    py = simulate(M, d, entry, "tp2")
     at = M["t"][np.searchsorted(M["utc"], py.entry_time)]
     py = py[at >= FIRST].assign(t=at[at >= FIRST])
     a, b = deals[deals.exit == 0].reset_index(), deals[deals.exit == 1].reset_index()
     both = py.merge(pd.DataFrame({"t": a.time, "bot": a.price, "bot_side": a.side, "bot_out": b.price.reindex(a.index), "held_bot": b.time.reindex(a.index) - a.time,
                                   "note": a.note}), on="t")
-    assert code == 0 and len(py) > 20 and len(both) >= 0.95 * max(len(py), len(a))
+    assert code == 0 and len(py) > (20 if entry == "plain" else 10) and len(both) >= 0.95 * max(len(py), len(a))
     assert (both.side == both.bot_side).all() and (both.entry - both.bot).abs().max() < 0.01
     assert ((both.exit - both.bot_out).abs() < 0.05 * both.R).mean() > 0.95
     assert (both.held_bot[(both.bot_out - both.bot) * both.bot_side > 0] >= 60).all()
-    assert a.note.isin(["sl1: with", "sl1: against", "sl1: unclear"]).all() and a.note.nunique() == 3
+    assert a.note.isin(["sl1: with", "sl1: against", "sl1: unclear"]).all() and a.note.nunique() >= 2
 
 
 def test_locks(minutes_file, tmp_path):
@@ -38,21 +40,21 @@ def test_locks(minutes_file, tmp_path):
 
 
 def test_limits(minutes_file, tmp_path):
-    every = run(build(tmp_path, SCALP[2], **OPEN), minutes_file, M15="1")[1]
-    x = run(build(tmp_path, SCALP[2], InpTotalLoss="0.6"), minutes_file, M15="1")[1]
+    every = run(build(tmp_path, SCALP[2], **OPEN, InpUseDi="false"), minutes_file, M15="1")[1]
+    x = run(build(tmp_path, SCALP[2], InpTotalLoss="0.6", InpUseDi="false"), minutes_file, M15="1")[1]
     assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993 and len(x) < len(every)
     risk = -every[every.exit == 1].pnl.min() / 1e7
     assert 0.0015 < risk < 0.004                                                     # about 0.25% for a full stop
 
 
 def test_with_trend_only(minutes_file, tmp_path):
-    x = run(build(tmp_path, SCALP[2], InpWithTrend="true"), minutes_file, names=["time", "exit", "side", "price", "lots", "pnl", "note"], M15="1", NOTES="1")[1]
+    x = run(build(tmp_path, SCALP[2], InpWithTrend="true", InpUseDi="false"), minutes_file, names=["time", "exit", "side", "price", "lots", "pnl", "note"], M15="1", NOTES="1")[1]
     assert (x[x.exit == 0].note == "sl1: with").all() and len(x) > 4
 
 
 def test_record_file(minutes_file, tmp_path):
     env = {"RECORD": str(tmp_path / "record.csv"), "M15": "1"}
-    deals = run(build(tmp_path, SCALP[2], InpAutoAtStart="true", InpTotalLoss="99"), minutes_file, 1, 0, **env)[1]
+    deals = run(build(tmp_path, SCALP[2], InpAutoAtStart="true", InpTotalLoss="99", InpUseDi="false"), minutes_file, 1, 0, **env)[1]
     x, ends = pd.read_csv(env["RECORD"]), deals[deals.exit == 1].reset_index()
     assert len(ends) - 1 <= len(x) <= len(ends) and len(x) > 10
     assert np.allclose(x["Result with costs"], ends.pnl[:len(x)], atol=0.01) and (x.Side == ends.side[:len(x)].map({1: "BUY", -1: "SELL"})).all()

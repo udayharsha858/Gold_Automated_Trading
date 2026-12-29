@@ -1,12 +1,14 @@
 //+------------------------------------------------------------------+
 //| GoldScalpSl1Demo.mq5                                             |
-//| Uday's SL1 pattern on 15m gold. Same rules as the "lux" signal,  |
-//| "touch" entry and "tp2" exit, all hours, in goldbot/levels.py    |
-//| and tradingview/gold_scalp_sl1.pine.                             |
+//| Uday's SL1 pattern on 15m gold. Same rules as the "di" entry and |
+//| "tp2" exit in goldbot/levels_filter.py and                       |
+//| tradingview/gold_scalp_sl1.pine.                                 |
 //| D = 2.5 x ATR(200), fixed when the signal candle closes. A limit |
 //| order waits 1 D away (SL1), the stop is 2.1 D away (just beyond  |
 //| SL2), profit at 2 D on the other side (TP2). The order is        |
 //| cancelled when price reaches TP1 first.                          |
+//| No order waits while ADX and the DI lines are against the trade. |
+//| If price touches SL1 then, the signal is dropped.                |
 //|                                                                  |
 //| DEMO ACCOUNTS ONLY. This rule lost over 2009-2026.               |
 //| A prop firm's evaluation account can look like a demo account to |
@@ -14,7 +16,7 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.00"
+#property version   "1.10"
 
 #include <Trade/Trade.mqh>
 
@@ -26,6 +28,8 @@ input double InpTotalLoss     = 6.0;    // No new trade if the account could los
 input double InpStretch       = 1.17;   // Signal: distance from the 7-candle average (ATR 14)
 input double InpLevelAtr      = 2.5;    // D, the distance from the signal to SL1 (x ATR 200)
 input double InpStopAt        = 2.1;    // Stop loss (x D, SL2 is 2)
+input bool   InpUseDi         = true;   // No trade when ADX and the DI lines are against it at SL1
+input double InpAdxLevel      = 22.0;   // ADX level from which the DI lines count
 input bool   InpWithTrend     = false;  // Only signals with the 30m and 1h trend
 input int    InpMostCandles   = 460;    // Give up after this many 15m candles (460 = five trading days)
 input int    InpHoldSeconds   = 60;     // No profit taking before this many seconds
@@ -45,6 +49,8 @@ string   g_fromName;
 string   g_sizeName;
 string   g_timeName;
 string   g_spreadName;
+string   g_sideName;                     // side of the waiting signal, 0 for none
+string   g_noteName;
 ulong    g_lastExit = 0;
 double   g_lastEquity = 0;
 string   g_status = "";
@@ -54,6 +60,8 @@ string   g_levelText = "";
 string   g_closeWhy = "";
 string   g_record = "";
 datetime g_lastLook = 0;
+datetime g_supportEnd = 0;
+int      g_support = 0;
 datetime g_nextSync = 0;
 datetime g_doneCandle = 0;
 bool     g_wasBusy = false;
@@ -67,6 +75,7 @@ struct ChartState
   {
    datetime ended;
    double   close, away, awayBefore, size;             // size is D
+   int      support;                                   // side that ADX and the DI lines support, 0 for none
   };
 
 //+------------------------------------------------------------------+
@@ -96,7 +105,7 @@ int OnInit()
       return(INIT_FAILED);
      }
    if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpDailyProfit < 0 || InpDailyLoss <= 0 || InpTotalLoss <= 0 ||
-      InpStretch <= 0 || InpLevelAtr <= 0 || InpStopAt <= 1 || InpMostCandles < 1 || InpMostCandles > 1000 || InpHoldSeconds < 0)
+      InpStretch <= 0 || InpAdxLevel < 0 || InpLevelAtr <= 0 || InpStopAt <= 1 || InpMostCandles < 1 || InpMostCandles > 1000 || InpHoldSeconds < 0)
      {
       Alert("GoldScalpSl1Demo: a setting is out of range.");
       return(INIT_PARAMETERS_INCORRECT);
@@ -114,6 +123,8 @@ int OnInit()
    g_sizeName = g_baseName + "_size";
    g_timeName = g_baseName + "_time";
    g_spreadName = g_baseName + "_spread";
+   g_sideName = g_baseName + "_side";
+   g_noteName = g_baseName + "_trend";
    if(InpResetSafety || !GlobalVariableCheck(g_baseName))
       GlobalVariableSet(g_baseName, AccountInfoDouble(ACCOUNT_BALANCE));
    if(!g_tester)
@@ -169,15 +180,15 @@ void Sync()
    ulong ticket = FindPosition();
    if(ticket != 0)
       Manage(ticket, now);
-   else if(FindOrder() != 0)
-      Watch(FindOrder(), now);
-   if(FindPosition() == 0 && FindOrder() == 0)
+   else if(FindOrder() != 0 || Waiting() != 0)
+      Watch(now);
+   if(FindPosition() == 0 && Waiting() == 0)
      {
-      if(g_wasBusy)
+      if(g_wasBusy && StringFind(g_status, "HOLD") == 0)
          g_status = "No trade open, waiting for the next signal";
       LookForEntry(now);
      }
-   g_wasBusy = (FindPosition() != 0 || FindOrder() != 0);
+   g_wasBusy = (FindPosition() != 0 || Waiting() != 0);
    Show();
   }
 
@@ -225,6 +236,11 @@ double DayTargetPrice(const int side, const double entry)
 //+------------------------------------------------------------------+
 //| Start of the 15m candle that finished last, plus its length      |
 //+------------------------------------------------------------------+
+int Waiting()
+  {
+   return(GlobalVariableCheck(g_sideName) ? (int)GlobalVariableGet(g_sideName) : 0);
+  }
+
 datetime LastEnd(const datetime now)
   {
    MqlRates d[];
@@ -243,42 +259,69 @@ bool TooOld(const datetime signal)
   }
 
 //+------------------------------------------------------------------+
-//| Waiting order: cancel it when TP1 came first or it is too old    |
+//| A signal is waiting for SL1. It ends when TP1 comes first, when  |
+//| SL1 is touched without an order, or when it is too old. The order|
+//| is taken away while ADX and the DI lines are against it.         |
 //+------------------------------------------------------------------+
-void Watch(const ulong order, const datetime now)
+void Watch(const datetime now)
   {
-   if(!OrderSelect(order))
-      return;
-   long type = OrderGetInteger(ORDER_TYPE);
-   int side = (type == ORDER_TYPE_BUY_LIMIT) ? 1 : -1;
-   double tp1 = GlobalVariableGet(g_fromName) + side * GlobalVariableGet(g_sizeName);
-   datetime signal = (datetime)GlobalVariableGet(g_timeName);
+   ulong order = FindOrder();
+   int side = Waiting();
+   double from = GlobalVariableGet(g_fromName), size = GlobalVariableGet(g_sizeName);
+   double tp1 = from + side * size, sl1 = from - side * size;
+   datetime signal = (datetime)GlobalVariableGet(g_timeName), ended = LastEnd(now);
    datetime look = (g_lastLook > signal) ? g_lastLook : signal;
-   g_lastLook = now;
    MqlRates d[];
    int n = CopyRates(_Symbol, PERIOD_M1, 0, (int)MathMin((now - look) / 60 + 2, 10000), d);
-   string why = "";
+   string why = (side == 0) ? "old order cancelled" : "";
    for(int i = 0; i < n && why == ""; i++)
-      if(d[i].time >= signal && ((side > 0) ? d[i].high - tp1 : tp1 - d[i].low) >= 0)
-         why = "TP1 came before SL1, order cancelled";
+     {
+      if(d[i].time < signal)
+         continue;
+      if(order == 0 && d[i].time < ended && ((side > 0) ? sl1 - d[i].low : d[i].high - sl1) >= 0)
+         why = "SL1 touched while ADX and DI were against it, skipped";
+      else if(((side > 0) ? d[i].high - tp1 : tp1 - d[i].low) >= 0)
+         why = "TP1 came before SL1, cancelled";
+     }
    if(why == "" && TooOld(signal))
-      why = "SL1 not touched in time, order cancelled";
+      why = "SL1 not touched in time, cancelled";
    if(!g_auto)
       why = "AUTO is OFF, order cancelled";
-   if(why == "")
+   if(why == "" && ended != g_supportEnd)
      {
-      g_doneCandle = LastEnd(now);                     // one signal at a time
-      g_status = StringFormat("WAITING to %s at SL1", side > 0 ? "BUY" : "SELL");
-      return;
+      ChartState c;
+      if(!ReadChart(now, 0, c))
+         return;
+      g_support = c.support;
+      g_supportEnd = c.ended;
      }
-   if(g_trade.OrderDelete(order))
-      g_status = why;
-   else
+   bool against = (InpUseDi && g_support == -side);
+   if(order != 0 && (why != "" || against) && !g_trade.OrderDelete(order))
      {
       g_status = "Change refused: " + g_trade.ResultRetcodeDescription();
-      g_lastLook = signal;                             // look at everything again
       g_nextSync = now + 5;
+      return;                                          // look at everything again
      }
+   g_lastLook = now;
+   if(why != "")
+     {
+      GlobalVariableSet(g_sideName, 0);
+      g_status = why;
+      return;
+     }
+   g_doneCandle = ended;                               // one signal at a time
+   if(against)
+     {
+      double price = (side > 0) ? SymbolInfoDouble(_Symbol, SYMBOL_BID) : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+      if((price - sl1) * side <= 0)
+         GlobalVariableSet(g_sideName, 0);
+      g_status = StringFormat("WAIT: ADX and DI are against this %s", side > 0 ? "BUY" : "SELL");
+      return;
+     }
+   if(order == 0)
+      Place(side);
+   else
+      g_status = StringFormat("WAITING to %s at SL1", side > 0 ? "BUY" : "SELL");
   }
 
 //+------------------------------------------------------------------+
@@ -290,6 +333,7 @@ void Manage(const ulong ticket, const datetime now)
    if(!PositionSelectByTicket(ticket))
       return;
    g_doneCandle = LastEnd(now);                        // one signal at a time
+   GlobalVariableSet(g_sideName, 0);
    int side = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? 1 : -1;
    double entry = PositionGetDouble(POSITION_PRICE_OPEN);
    double stop = PositionGetDouble(POSITION_SL), target = PositionGetDouble(POSITION_TP);
@@ -347,7 +391,8 @@ bool ReadChart(const datetime now, const datetime after, ChartState &out)
       n--;                                                  // leave out the candle that is still open
    if(n < 600 || d[n - 1].time + size == after)
       return(false);
-   double mean = d[0].close, fast = 0, slow = 0, away = 0;
+   double mean = d[0].close, fast = 0, slow = 0, away = 0, plus = 0, minus = 0, dxSum = 0;
+   double dxs[14];
    for(int i = 1; i < n; i++)
      {
       double c = d[i].close;
@@ -357,11 +402,22 @@ bool ReadChart(const datetime now, const datetime after, ChartState &out)
       mean += (c - mean) / 4.0;                             // 7-candle average
       out.awayBefore = away;
       away = (fast > 0) ? (c - mean) / fast : 0;
+      // ADX and DI as in "ADX and DI for v4": the ADX is a 14-candle simple average
+      double up = d[i].high - d[i - 1].high, down = d[i - 1].low - d[i].low;
+      double rise = (up > down && up > 0) ? up : 0, fall = (down > up && down > 0) ? down : 0;
+      plus = (i == 1) ? rise : plus + (rise - plus) / 14.0;
+      minus = (i == 1) ? fall : minus + (fall - minus) / 14.0;
+      double dx = (plus + minus > 0) ? 100.0 * MathAbs(plus - minus) / (plus + minus) : 0;
+      if(i > 14)
+         dxSum -= dxs[i % 14];
+      dxs[i % 14] = dx;
+      dxSum += dx;
      }
    out.ended = d[n - 1].time + size;
    out.close = d[n - 1].close;
    out.away = away;
    out.size = InpLevelAtr * slow;
+   out.support = (dxSum / 14.0 < InpAdxLevel) ? 0 : (plus > minus) ? 1 : -1;
    return(true);
   }
 
@@ -467,9 +523,42 @@ string Word(const int side)
 //+------------------------------------------------------------------+
 void Enter(const int side, const ChartState &c, const string trend)
   {
+   GlobalVariableSet(g_fromName, c.close);
+   GlobalVariableSet(g_sizeName, c.size);
+   GlobalVariableSet(g_timeName, (double)c.ended);
+   GlobalVariableSet(g_noteName, trend == "with" ? 1 : trend == "against" ? -1 : 0);
+   g_support = c.support;
+   g_supportEnd = c.ended;
+   g_lastLook = 0;
+   if(g_auto)
+      GlobalVariableSet(g_sideName, side);
+   if(InpUseDi && c.support == -side)
+     {
+      g_status = StringFormat("%s signal, but ADX and DI are against it. No order now", side > 0 ? "BUY" : "SELL");
+      Notify(g_status);
+      return;
+     }
+   Place(side);
+  }
+
+//+------------------------------------------------------------------+
+//| Send the limit order at SL1. A refused signal is dropped         |
+//+------------------------------------------------------------------+
+void Place(const int side)
+  {
+   int waiting = Waiting();
+   GlobalVariableSet(g_sideName, 0);
+   double from = GlobalVariableGet(g_fromName), size = GlobalVariableGet(g_sizeName), kind = GlobalVariableGet(g_noteName);
+   string trend = (kind > 0) ? "with" : (kind < 0) ? "against" : "unclear";
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    if(ask <= 0 || bid <= 0)
       return;
+   if(DayProfitHit())
+     {
+      g_status = StringFormat("Daily profit of %.1f%% reached, done for today", InpDailyProfit);
+      Notify(g_status);
+      return;
+     }
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
    double after = balance * (1.0 - InpRiskPercent / 100.0) - OpenRisk();
    if(after < GlobalVariableGet(g_startName) * (1.0 - InpDailyLoss / 100.0) || after < GlobalVariableGet(g_baseName) * (1.0 - InpTotalLoss / 100.0))
@@ -480,10 +569,10 @@ void Enter(const int side, const ChartState &c, const string trend)
      }
    // The levels are bid prices, as on the chart. A buy fills at the ask and a sell closes at the ask, so those move by one spread.
    double spread = ask - bid;
-   double price = RoundPrice(c.close - side * c.size + (side > 0 ? spread : 0));
-   double stop = RoundPrice(c.close - side * InpStopAt * c.size + (side < 0 ? spread : 0));
+   double price = RoundPrice(from - side * size + (side > 0 ? spread : 0));
+   double stop = RoundPrice(from - side * InpStopAt * size + (side < 0 ? spread : 0));
    string plan = StringFormat("%s at SL1 %s, stop %s, TP2 %s, cancel if TP1 %s comes first, trend %s", side > 0 ? "BUY" : "SELL", DoubleToString(price, _Digits),
-                              DoubleToString(stop, _Digits), DoubleToString(c.close + side * 2 * c.size, _Digits), DoubleToString(c.close + side * c.size, _Digits), trend);
+                              DoubleToString(stop, _Digits), DoubleToString(from + side * 2 * size, _Digits), DoubleToString(from + side * size, _Digits), trend);
    string why = "";
    double lots = Lots(side, price, stop, why);
    if(lots <= 0)
@@ -498,11 +587,7 @@ void Enter(const int side, const ChartState &c, const string trend)
       Notify(g_status);
       return;
      }
-   GlobalVariableSet(g_fromName, c.close);
-   GlobalVariableSet(g_sizeName, c.size);
-   GlobalVariableSet(g_timeName, (double)c.ended);
    GlobalVariableSet(g_spreadName, spread);
-   g_lastLook = 0;
    g_closeWhy = "";
    string note = "sl1: " + trend;                      // stays in the account history, so every trade keeps its trend
    bool ok;
@@ -510,6 +595,8 @@ void Enter(const int side, const ChartState &c, const string trend)
       ok = (side > 0) ? g_trade.Buy(lots, _Symbol, 0, stop, 0, note) : g_trade.Sell(lots, _Symbol, 0, stop, 0, note);
    else
       ok = (side > 0) ? g_trade.BuyLimit(lots, price, _Symbol, stop, 0, ORDER_TIME_GTC, 0, note) : g_trade.SellLimit(lots, price, _Symbol, stop, 0, ORDER_TIME_GTC, 0, note);
+   if(ok && waiting != 0)
+      GlobalVariableSet(g_sideName, side);
    if(ok)
       g_status = "AUTO: " + plan + StringFormat(", %.2f lots", lots);
    else

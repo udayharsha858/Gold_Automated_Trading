@@ -1,9 +1,11 @@
 //@version=6
 // Uday's SL1 pattern on 15m gold. DEMO ONLY: it lost in our long test. Add it to a gold chart, for example OANDA:XAUUSD. Nothing to set.
-// Same rules as the "lux" signal, "touch" entry and "tp2" exit, all hours, in goldbot/levels.py. Results: docs/levels_test_results.md.
+// Same rules as the "di" entry and "tp2" exit in goldbot/levels_filter.py. Results: docs/sl1_filter_test_results.md.
 // Signal: a candle closes 1.17 ATR(14) away from the 7-candle EMA. Far below is a buy signal, far above a sell signal.
 // Levels: D = 2.5 x ATR(200) at the signal. SL1 and TP1 are 1 D from the signal's close, SL2 and TP2 are 2 D.
 // Entry: wait until price touches SL1. The wait ends if TP1 comes first, or after five trading days. One signal at a time.
+// Filter: no trade if, when price touches SL1, the DI lines point against the trade and ADX(14) was 22 or more in the last finished candle.
+//   That signal is then dropped. "ADX and DI for v4" on Uday's chart shows the same values.
 // Exit: stop loss 2.1 D from the signal, just beyond SL2. Profit at TP2. After five trading days it closes at the market.
 //   Only the stop loss can close a trade before its first candle ends.
 // The faint lines show the levels of the latest signal, on 5m too, to compare with another indicator. Trades are taken on 15m only.
@@ -24,6 +26,7 @@ dWhy        = input.bool(true, "Last trade: why it closed", group = DASH, displa
 dPrices     = input.bool(false, "Last trade: prices and time", group = DASH, display = display.none)
 dTarget     = input.bool(true, "TP1 and TP2", group = DASH, display = display.none)
 dLevel      = input.bool(true, "D: distance from the signal to SL1", group = DASH, tooltip = "2.5 x ATR(200), fixed when the signal candle closes. SL1, SL2, TP1 and TP2 are 1 or 2 D from that close.", display = display.none)
+dAdx        = input.bool(true, "ADX and DI lines", group = DASH, display = display.none)
 dTrend      = input.bool(true, "Trend on 30m and 1h", group = DASH, display = display.none)
 dOpen       = input.bool(false, "Open trade profit", group = DASH, display = display.none)
 dDay        = input.bool(false, "Today's profit", group = DASH, display = display.none)
@@ -75,6 +78,8 @@ stretch     = input.float(1.17, "Signal: distance from the 7-candle EMA (ATR)", 
 levelAtr    = input.float(2.5, "Distance from the signal to SL1 (x ATR 200)", minval = 0.5, step = 0.1, group = RULES, display = display.none)
 stopAt      = input.float(2.1, "Stop loss (x that distance, SL2 is 2)", minval = 1.1, step = 0.05, group = RULES, display = display.none)
 withTrend   = input.bool(false, "Only signals with the 30m and 1h trend", group = RULES, tooltip = "About one trade in three days instead of one a day.", display = display.none)
+useDi       = input.bool(true, "Skip when ADX and DI are against the trade", group = RULES, tooltip = "Off gives the plain SL1 rule, which did worse in our test.", display = display.none)
+adxLevel    = input.float(22, "ADX level", minval = 0, step = 1, group = RULES, display = display.none)
 allowShort  = input.bool(true, "Allow sell trades", group = RULES, display = display.none)
 dayProfit   = input.float(3.0, "Close the day at this profit (% of equity, 0 = off)", minval = 0, step = 0.5, group = RULES, display = display.none)
 MOST = 460     // candles of 15m in five trading days
@@ -146,6 +151,13 @@ D = levelAtr * ta.rma(ta.tr(true), 200)
 mean = ta.ema(close, 7)
 away = (close - mean) / atr
 signal = bar_index <= 400 ? 0 : away < -stretch and nz(away[1]) >= -stretch ? 1 : away > stretch and nz(away[1]) <= stretch ? -1 : 0
+up = ta.change(high)
+down = -ta.change(low)
+average = ta.rma(ta.tr(true), 14)
+plusDi = 100 * ta.rma(up > down and up > 0 ? up : 0, 14) / average
+minusDi = 100 * ta.rma(down > up and down > 0 ? down : 0, 14) / average
+adx = ta.sma(100 * math.abs(plusDi - minusDi) / (plusDi + minusDi), 14)      // a simple average, as in "ADX and DI for v4"
+support = adx >= adxLevel ? (plusDi > minusDi ? 1 : -1) : 0
 var float shownFrom = na
 var float shownStep = na       // D with the sign of the side
 if signal != 0
@@ -154,6 +166,7 @@ if signal != 0
 
 var int setup = 0              // side of the signal that is waiting or being traded
 var bool waiting = false
+var bool ordered = false       // the limit order is placed; false while ADX and DI are against the trade
 var float sigClose = na            // its close
 var float sigD = na            // its D
 var int setupBar = 0
@@ -174,6 +187,9 @@ if waiting
     if (setup == 1 ? high >= tp1 : low <= tp1) or bar_index - setupBar >= MOST
         strategy.cancel_all()
         waiting := false
+        setup := 0
+    else if not ordered and (setup == 1 ? low <= sl1 : high >= sl1)
+        waiting := false       // SL1 was touched while ADX and DI were against the trade
         setup := 0
 
 // The open trade, at each candle close
@@ -197,6 +213,7 @@ bool newOrder = false
 if allowed and free and signal != 0 and (signal == 1 or allowShort) and (not withTrend or trend == signal)
     newOrder := true
     waiting := true
+    ordered := false
     setup := signal
     sigClose := close
     sigD := D
@@ -208,10 +225,19 @@ if allowed and free and signal != 0 and (signal == 1 or allowShort) and (not wit
     tradeRisk := (stopAt - 1) * sigD
     tradeQty := math.min(strategy.equity * riskPct / 100 / (tradeRisk + cost), strategy.equity * 10 / close) / syminfo.pointvalue
     setupTrend := trend == setup ? "with" : trend == -setup ? "against" : "unclear"
+if waiting
+    id = setup == 1 ? "Buy" : "Sell"
     words = " at " + str.tostring(sl1, "0.00") + ", stop loss " + str.tostring(stopLevel, "0.00") + ", TP2 " + str.tostring(tp2, "0.00")
-    alert("Gold SL1 DEMO: wait to " + (setup == 1 ? "BUY" : "SELL") + words, alert.freq_once_per_bar_close)
-    strategy.entry(setup == 1 ? "Buy" : "Sell", setup == 1 ? strategy.long : strategy.short, qty = tradeQty, limit = sl1, comment = " ", alert_message = "Gold SL1 DEMO: " + (setup == 1 ? "BUY" : "SELL") + words)
-    strategy.exit(setup == 1 ? "Buy exit" : "Sell exit", setup == 1 ? "Buy" : "Sell", stop = stopLevel, comment = " ", alert_message = "Gold SL1 DEMO: trade closed")
+    against = useDi and support == -setup
+    if against and ordered
+        strategy.cancel(id)
+        ordered := false
+        alert("Gold SL1 DEMO: delete the " + str.upper(id) + " order, ADX and DI are against it", alert.freq_once_per_bar_close)
+    else if not against and not ordered
+        ordered := true
+        alert("Gold SL1 DEMO: wait to " + str.upper(id) + words, alert.freq_once_per_bar_close)
+        strategy.entry(id, setup == 1 ? strategy.long : strategy.short, qty = tradeQty, limit = sl1, comment = " ", alert_message = "Gold SL1 DEMO: " + str.upper(id) + words)
+        strategy.exit(id + " exit", id, stop = stopLevel, comment = " ", alert_message = "Gold SL1 DEMO: trade closed")
 
 // Levels of the latest signal
 levels = showLevels ? display.pane : display.none
@@ -297,11 +323,12 @@ nowEntry = holding ? strategy.position_avg_price : waiting ? sl1 : na
 nowStop = active ? stopLevel : na
 usable = chartOk and goldChart
 caution = not usable
-action = not chartOk ? "LEVELS ONLY: trades need 15m" : not goldChart ? "MADE FOR GOLD" : holding ? "HOLD " + word : closing ? "CLOSE NOW" : waiting ? word + " IF PRICE TOUCHES SL1" : dayDone ? "DONE FOR TODAY" : totalStopped ? "STOP: ACCOUNT LOSS LIMIT" : dayStopped ? "STOP: DAY LOSS LIMIT" : "WAIT for a signal"
-actionColor = caution ? warnColor : not active ? color.gray : isUp ? buyColor : sellColor
+action = not chartOk ? "LEVELS ONLY: trades need 15m" : not goldChart ? "MADE FOR GOLD" : holding ? "HOLD " + word : closing ? "CLOSE NOW" : waiting and not ordered ? "WAIT: ADX and DI against " + word : waiting ? word + " IF PRICE TOUCHES SL1" : dayDone ? "DONE FOR TODAY" : totalStopped ? "STOP: ACCOUNT LOSS LIMIT" : dayStopped ? "STOP: DAY LOSS LIMIT" : "WAIT for a signal"
+actionColor = caution ? warnColor : not active or waiting and not ordered ? color.gray : isUp ? buyColor : sellColor
 advice = "Demo only: this rule lost in our long test.\n" + (not usable ? "Use a 15m gold chart to trade it." :
      holding ? word + " trade is open. Stop loss " + price(nowStop) + ", profit at TP2 " + price(tp2) + "." :
      closing ? "Five trading days are over: close the trade now." :
+     waiting and not ordered ? "No order now: ADX and DI are against this " + word + ". It is dropped if price touches SL1 " + price(nowEntry) + " like this." :
      waiting ? "Put a " + word + " LIMIT order at SL1 " + price(nowEntry) + ", stop loss " + price(nowStop) + ", profit at " + price(tp2) + ". Delete it if price reaches TP1 " + price(tp1) + " first." :
      "No trade now. Wait for the next signal.")
 todayStart = lastOfDay ? nz(dayStart[1], dayStart) : dayStart
@@ -375,12 +402,13 @@ if lastRun and showPanel
     add(dPrices, "Last trade prices", n < 0 ? "-" : price(strategy.closedtrades.entry_price(n)) + " to " + price(strategy.closedtrades.exit_price(n)) + "\n" + ago(strategy.closedtrades.exit_time(n)), INK)
     add(dLevel, "D, latest signal", na(shownStep) ? "-" : price(math.abs(shownStep)) + "\nfrom " + price(shownFrom), INK)
     add(dTarget, "TP1 / TP2", active ? price(tp1) + " / " + price(tp2) : "-", INK)
+    add(dAdx, "ADX, DI + / -", str.tostring(adx, "0") + ", " + str.tostring(plusDi, "0") + " / " + str.tostring(minusDi, "0") + (support == 1 ? "\nbuy side" : support == -1 ? "\nsell side" : "\nno strong side"), INK)
     add(dTrend, "Trend 30m / 1h", arrow(side30) + " / " + arrow(side60), INK)
     add(dRecord, "Won with / not with trend", str.tostring(withWon) + " of " + str.tostring(withCount) + " / " + str.tostring(otherWon) + " of " + str.tostring(otherCount), INK)
     add(dOpen, "Open trade", pos == 0 ? "-" : signed(strategy.openprofit / (strategy.equity - strategy.openprofit) * 100), pos == 0 ? INK : strategy.openprofit > 0 ? buyColor : sellColor)
     add(dDay, "Today", signed((strategy.equity / todayStart - 1) * 100) + (dayProfit > 0 ? " (limit +" + str.tostring(dayProfit) + "%)" : ""), INK)
     add((dRisk or tooBig) and usable, "Lot size", na(lots) ? "-" : tooBig ? "TOO BIG: 0.01 lot risks\n" + str.tostring(lotRisk / accountSize * 100, "0.0") + "%, your limit is " + str.tostring(riskPct) + "%" : str.tostring(lots, "0.00") + " (risk $" + str.tostring(lots * 100 * lotRisk, "#,##0") + ")", tooBig ? warnColor : INK)
-    add(dTest, "Our test 2009-2026, 15m", "lost, profit factor 0.86\n2024-2026: 0.89", warnColor)
+    add(dTest, "Our test 2009-2026, 15m", useDi ? "lost, profit factor 0.93\n2024-2026: 0.97" : "lost, profit factor 0.86\n2024-2026: 0.89", warnColor)
     add(true, "Status", "DEMO ONLY, not proven", warnColor)
     count = array.size(titles)
     if count > 0
