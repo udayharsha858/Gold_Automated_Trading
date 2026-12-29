@@ -12,6 +12,7 @@ pip install -r requirements.txt
 python -m pytest -q
 python -m goldbot.data      # after putting HistData XAUUSD 1-minute zips in data/raw
 python -m goldbot.report
+python -m goldbot.timeframes # the trend rules on 5m to 1D bars
 python -m goldbot.trend     # trend following against the breakout draft
 ```
 
@@ -46,3 +47,19 @@ halts in December 2021. This version is not ready for real money.
 
 With doubled costs the trend version loses slightly in 2009-2020 and 2021-2025. No trend result is
 statistically distinguishable from zero. This section starts 2021 in January, the one above in April.
+
+## The trend rules on other timeframes
+
+`goldbot/timeframes.py`, same settings counted in bars of that size. Return after normal costs (profit factor):
+
+| Timeframe | Trades a year | 2009-2020 | 2021-2025 | 2026 | 2009-2020 with double costs |
+|---|---|---|---|---|---|
+| 5m | 2137 | -100% (0.56) | -100% (0.63) | -12.2% (0.97) | -100% |
+| 15m | 783 | -97.1% (0.81) | -66.8% (0.85) | +10.0% (1.07) | -100% |
+| 30m | 404 | -55.6% (0.91) | -22.5% (0.93) | +14.5% (1.20) | -93.7% |
+| 1h | 188 | +39.3% (1.07) | +2.1% (1.01) | +9.2% (1.22) | -36.4% |
+| 4h | 48 | +10.6% (1.09) | +12.3% (1.28) | +4.4% (1.65) | -7.3% |
+| 1D | 8 | +3.4% (1.18) | +1.3% (1.15) | +1.4% (4.43) | -1.6% |
+
+4h is the best balance so far, but it was picked after seeing these results, and no after-cost result here is
+statistically distinguishable from zero on the profitable side.

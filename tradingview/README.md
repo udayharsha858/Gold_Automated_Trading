@@ -1,5 +1,9 @@
 # See the strategies in TradingView
 
+- `gold_trend_auto.pine`: trend rules on the chart's own timeframe. Changing the timeframe changes the signals.
+- `gold_trend.pine`: daily signals on every chart. The MT5 bot follows this one.
+- `gold_breakout.pine`: the session breakout, for comparison.
+
 1. Open a chart of `OANDA:XAUUSD`.
 2. Open the Pine Editor, delete the sample code, paste the whole script, then save and choose "Add to chart".
 3. Nothing to set. `gold_trend.pine` reads daily bars itself, so it works on 1D and every lower timeframe.
@@ -13,6 +17,8 @@ Both were run in PineTS, an open-source Pine runner, on the HistData prices used
   With the script's own daily trend line, from August 2025: 148 of 149 matched by day.
 - Trend on lower timeframes against 1D, 2009-2026: 1h 141 of 141 trades on the same day, 4h 140 of 141 (the other
   followed a holiday that closed early). 5m from June 2025: 9 of 9.
+- Auto version against Python on the same bars: 1D 140 of 141 trades on the same bar, 4h 818 of 819, 1h 3253 of 3255.
+  The script has no daily loss limit, so on 5m it takes about 8% more trades than Python.
 
 TradingView first refused the trend script over a date format, now fixed. The trend script then
 compiled there; its later display changes and the breakout script have only run in PineTS.

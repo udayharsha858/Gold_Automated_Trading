@@ -2,7 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from goldbot.config import CostConfig
+from goldbot.config import CostConfig, StrategyConfig
+from goldbot.strategy import daily_trend, trend_series
 from goldbot.trend import TrendConfig, daily_bars, run_trend
 from test_goldbot import random_walk
 
@@ -57,3 +58,26 @@ def test_no_edge_in_noise():
     rs = pd.concat([run_trend(random_walk(400, s), NO_SWAP, costs=FREE)[0].r for s in range(8)])
     assert len(rs) > 50 and rs.mean() / (rs.std() / len(rs) ** 0.5) < 2.5
     assert rs.min() > -2.2   # gaps can lose a little more than 1R
+
+
+def test_trend_series_matches_daily_trend():
+    c = pd.Series(1800 + np.random.default_rng(3).normal(0, 8, 150).cumsum())
+    cfg = StrategyConfig()
+    assert trend_series(c, cfg).tolist() == [daily_trend(c.iloc[:i + 1], cfg) for i in range(len(c))]
+
+
+def test_smaller_timeframe_trades_more_and_keeps_past_trades():
+    bars = random_walk(120)
+    cut = pd.Timestamp("2024-04-01", tz="UTC")
+    a = run_trend(bars, timeframe="4h")[0]
+    b = run_trend(bars[bars.index < cut], timeframe="4h")[0]
+    assert len(b) > 5 and len(a) > len(run_trend(bars)[0])
+    pd.testing.assert_frame_equal(a.iloc[:len(b)], b)
+
+
+def test_same_day_trade_pays_no_overnight_charge():
+    bars = random_walk(60)
+    a, b = (run_trend(bars, TrendConfig(long_swap=s, short_swap=s), costs=FREE, timeframe="15min")[0] for s in (0, 0.5))
+    server = lambda t: (t.dt.tz_convert("America/New_York") + pd.Timedelta(hours=7)).dt.date
+    same_day = server(a.entry_time) == server(a.exit_time)
+    assert same_day.any() and (a.r[same_day] == b.r[same_day]).all() and (a.r[~same_day] > b.r[~same_day]).all()

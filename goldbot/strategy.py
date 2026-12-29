@@ -6,6 +6,7 @@ are placed before the breakout happens.
 """
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from .config import StrategyConfig
@@ -35,6 +36,15 @@ def daily_trend(daily_close: pd.Series, cfg: StrategyConfig) -> int:
     if last < ema and last < past:
         return -1
     return 0
+
+
+def trend_series(close: pd.Series, cfg: StrategyConfig) -> np.ndarray:
+    """daily_trend after every bar at once: value i uses closes up to and including i."""
+    ema = close.ewm(span=cfg.trend_ema, adjust=False).mean()
+    past = close.shift(cfg.trend_momentum)
+    trend = np.where((close > ema) & (close > past), 1, np.where((close < ema) & (close < past), -1, 0))
+    trend[: max(cfg.trend_ema, cfg.trend_momentum + 1) - 1] = 0
+    return trend
 
 
 def plan_day(range_high: float, range_low: float, trend: int, cfg: StrategyConfig) -> list[Order]:

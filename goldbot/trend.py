@@ -15,7 +15,7 @@ from .backtest import run, summary
 from .config import CostConfig, RiskConfig, StrategyConfig
 from .data import load
 from .risk import RiskManager
-from .strategy import daily_trend
+from .strategy import trend_series
 
 
 @dataclass(frozen=True)
@@ -30,42 +30,55 @@ class TrendConfig:
 
 def daily_bars(bars: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     """Days end at 17:00 New York, so Sunday evening belongs to Monday."""
-    ny = bars.index.tz_convert("America/New_York").tz_localize(None) + pd.Timedelta(hours=7)
-    day = pd.Series(ny.normalize(), index=bars.index)
-    d = bars.groupby(day.values).agg({"open": "first", "high": "max", "low": "min", "close": "last"})
-    return d, day
+    return signal_bars(bars, "1D")
 
 
-def run_trend(bars, cfg=TrendConfig(), risk=RiskConfig(), costs=CostConfig(), trade_from=None, halt=False):
-    """Returns trades, daily marked-to-market equity, and the risk manager."""
-    d, day = daily_bars(bars)
+def signal_bars(bars: pd.DataFrame, timeframe: str) -> tuple[pd.DataFrame, pd.Series]:
+    """Bars the rules are calculated on, stamped in New York time plus 7 hours so days start at midnight."""
+    server = bars.index.tz_convert("America/New_York").tz_localize(None) + pd.Timedelta(hours=7)
+    start = pd.Series(server.floor(timeframe), index=bars.index)
+    d = bars.groupby(start.values).agg({"open": "first", "high": "max", "low": "min", "close": "last"})
+    return d, start
+
+
+def run_trend(bars, cfg=TrendConfig(), risk=RiskConfig(), costs=CostConfig(), trade_from=None, halt=False,
+              timeframe="1D"):
+    """Returns trades, marked-to-market equity per signal bar, and the risk manager.
+
+    The comments say "day" because 1D is the default; with another timeframe read "bar".
+    """
+    d, day = signal_bars(bars, timeframe)
     prev = d.close.shift()
     tr = pd.concat([d.high - d.low, (d.high - prev).abs(), (d.low - prev).abs()], axis=1).max(axis=1)
-    atr = tr.rolling(cfg.atr_days).mean()
-    hi, lo = d.high.rolling(cfg.channel).max(), d.low.rolling(cfg.channel).min()
-    groups = dict(list(bars.groupby(day.values)))
+    atr = tr.rolling(cfg.atr_days).mean().to_numpy()
+    hi = d.high.rolling(cfg.channel).max().to_numpy()
+    lo = d.low.rolling(cfg.channel).min().to_numpy()
+    closes = d.close.to_numpy()
+    trends = trend_series(d.close, StrategyConfig())
+    first = np.searchsorted(day.to_numpy(), d.index.to_numpy())    # where each signal bar starts in the 5-minute data
+    first = np.append(first, len(bars))
+    times = bars.index
+    opens, highs, lows = (bars[c].to_numpy() for c in ("open", "high", "low"))
+    dates = d.index.normalize()
     rm = RiskManager(risk)
     trades, equity, pos = [], {}, None
     start = pd.Timestamp(trade_from) if trade_from else d.index[0]
-    trend_cfg = StrategyConfig()
-    for i in range(1, len(d)):
-        today = d.index[i]
-        if today < start:
-            continue
-        rm.new_day()
+    for i in range(max(1, d.index.searchsorted(start)), len(d)):
+        if dates[i] != dates[i - 1]:
+            rm.new_day()
         if not halt:
             rm.halted = False
-        level, side = None, 0
-        a = atr.iloc[i - 1]
+        level, side, a = None, 0, atr[i - 1]
         if pos is None and not np.isnan(a):
-            side = daily_trend(d.close.iloc[:i], trend_cfg)
+            side = trends[i - 1]
             if side == 1 or (side == -1 and cfg.allow_short):
-                level = hi.iloc[i - 1] if side == 1 else lo.iloc[i - 1]
+                level = hi[i - 1] if side == 1 else lo[i - 1]
         if pos is not None:   # one night's financing for each calendar day held
-            nights = (today - d.index[i - 1]).days
+            nights = (dates[i] - dates[i - 1]).days
             rate = cfg.long_swap if pos["side"] == 1 else cfg.short_swap
-            pos["swap"] += nights * rate / 365 * d.close.iloc[i - 1]
-        for ts, o, h, l, _ in groups[today][["open", "high", "low", "close"]].itertuples(name=None):
+            pos["swap"] += nights * rate / 365 * closes[i - 1]
+        for j in range(first[i], first[i + 1]):
+            o, h, l = opens[j], highs[j], lows[j]
             filled_now = False
             if pos is None:
                 if level is None or not (h >= level if side == 1 else l <= level):
@@ -75,26 +88,26 @@ def run_trend(bars, cfg=TrendConfig(), risk=RiskConfig(), costs=CostConfig(), tr
                     break
                 entry = max(o, level) if side == 1 else min(o, level)
                 pos = {"side": side, "entry": entry, "stop": level - side * cfg.atr_mult * a, "swap": 0.0,
-                       "risk": cfg.atr_mult * a, "ounces": ounces, "entry_time": ts, "best": entry}
+                       "risk": cfg.atr_mult * a, "ounces": ounces, "entry_time": times[j], "best": entry}
                 filled_now = True
             s = pos["side"]
             if ((l if s == 1 else h) - pos["stop"]) * s <= 0:
                 exit_ = o if not filled_now and (o - pos["stop"]) * s < 0 else pos["stop"]
                 per_oz = (exit_ - pos["entry"]) * s - costs.spread - 2 * costs.slippage - pos["swap"]
                 rm.record(per_oz * pos["ounces"])
-                trades.append({"side": s, "entry_time": pos["entry_time"], "exit_time": ts, "entry": pos["entry"],
+                trades.append({"side": s, "entry_time": pos["entry_time"], "exit_time": times[j], "entry": pos["entry"],
                                "exit": exit_, "pnl": per_oz * pos["ounces"], "r": per_oz / pos["risk"]})
                 pos = None
                 break   # at most one exit a day, no re-entry until tomorrow
-        close = d.close.iloc[i]
+        close = closes[i]
         open_pnl = 0.0
         if pos is not None:
             s = pos["side"]
             open_pnl = ((close - pos["entry"]) * s - pos["swap"] - costs.spread - 2 * costs.slippage) * pos["ounces"]
             pos["best"] = max(pos["best"], close) if s == 1 else min(pos["best"], close)
-            trail = pos["best"] - s * cfg.atr_mult * atr.iloc[i]
+            trail = pos["best"] - s * cfg.atr_mult * atr[i]
             pos["stop"] = max(pos["stop"], trail) if s == 1 else min(pos["stop"], trail)
-        equity[today] = rm.equity + open_pnl
+        equity[d.index[i]] = rm.equity + open_pnl
     cols = ["side", "entry_time", "exit_time", "entry", "exit", "pnl", "r"]
     return pd.DataFrame(trades, columns=cols), pd.Series(equity, dtype=float), rm
 
