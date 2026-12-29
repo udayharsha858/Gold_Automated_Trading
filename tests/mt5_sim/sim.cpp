@@ -1,6 +1,6 @@
-// Runs mt5/GoldTrendDemo.mq5 against a small simulated MT5, so its trades can be compared with
+// Runs an mt5/*.mq5 bot against a small simulated MT5, so its trades can be compared with
 // goldbot/trend.py. It checks the logic only; it is not a substitute for compiling in MetaEditor.
-// Usage: sim bars.csv days.csv spread demo(0|1) tester(0|1) balance first_trade_time [auto_off]
+// Usage: sim bars.csv signal_bars.csv spread demo(0|1) tester(0|1) balance first_trade_time [auto_off]
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -32,7 +32,7 @@ const int _Digits = 3;
 const double _Point = 0.001;
 const double OZ = 100;      // ounces in one lot
 
-enum { PERIOD_D1, MQL_TESTER, MQL_TRADE_ALLOWED, TERMINAL_TRADE_ALLOWED, ACCOUNT_TRADE_MODE, ACCOUNT_LOGIN,
+enum { PERIOD_D1, PERIOD_H4, DEAL_PROFIT, DEAL_SWAP, DEAL_COMMISSION, MQL_TESTER, MQL_TRADE_ALLOWED, TERMINAL_TRADE_ALLOWED, ACCOUNT_TRADE_MODE, ACCOUNT_LOGIN,
        ACCOUNT_BALANCE, ACCOUNT_MARGIN_FREE, SYMBOL_ASK, SYMBOL_BID, SYMBOL_TRADE_STOPS_LEVEL, SYMBOL_VOLUME_STEP,
        SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_TRADE_TICK_SIZE, POSITION_TYPE, POSITION_PRICE_OPEN, POSITION_SL,
        POSITION_TIME, POSITION_SYMBOL, POSITION_MAGIC, ORDER_SYMBOL, ORDER_MAGIC, ORDER_TYPE, ORDER_PRICE_OPEN, ORDER_SL,
@@ -78,7 +78,10 @@ long AccountInfoInteger(int p) { return p == ACCOUNT_TRADE_MODE ? (demoAccount ?
 double AccountInfoDouble(int) { return balance; }
 datetime TimeCurrent() { return nowT; }
 void TimeToStruct(datetime t, MqlDateTime &m) { m.day_of_week = (t / 86400 + 4) % 7; }
-datetime iTime(const string &, int, int i) { return today - i >= 0 ? days[today - i].time : 0; }
+datetime iTime(const string &, int period, int i) {
+    if (period == PERIOD_D1 && i == 0) return nowT / 86400 * 86400;
+    return today - i >= 0 ? days[today - i].time : 0;
+}
 double iClose(const string &, int, int i) { return today - i >= 0 ? days[today - i].close : 0; }
 int iBarShift(const string &, int, datetime t) { int i = today; while (i > 0 && days[i].time > t) i--; return today - i; }
 void ArraySetAsSeries(std::vector<MqlRates> &, bool) {}
@@ -113,6 +116,8 @@ int HistoryDealsTotal() { return deals.size(); }
 ulong HistoryDealGetTicket(int i) { return i + 1; }
 string HistoryDealGetString(ulong, int) { return _Symbol; }
 long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1].time : p == DEAL_ENTRY ? deals[t - 1].entry : InpMagic; }
+
+double HistoryDealGetDouble(ulong t, int p) { return p == DEAL_PROFIT ? deals[t - 1].profit : 0; }
 
 void openAt(int side, double price, double sl, double lots) {
     position.on = true; position.side = side; position.entry = price; position.sl = sl; position.lots = lots; position.time = nowT;

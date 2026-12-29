@@ -1,4 +1,10 @@
-# MT5 demo bot
+# MT5 demo bots
+
+- `GoldTrendDemo.mq5`: daily bars, about 8 trades a year.
+- `GoldTrendDemo4h.mq5`: 4-hour bars, about 48 trades a year, plus a 2% daily loss limit. Written by
+  `make_4h.py` from the daily bot: change that one, then run `python mt5/make_4h.py`.
+
+Run one at a time. Everything below applies to both.
 
 `GoldTrendDemo.mq5` trades the trend strategy inside MetaTrader 5. It uses the same rules as `goldbot/trend.py`
 and `tradingview/gold_trend.pine`; change all three together. It refuses to start on a real account.
@@ -6,11 +12,12 @@ and `tradingview/gold_trend.pine`; change all three together. It refuses to star
 It is an MT5 Expert Advisor because the official Python package only has Windows builds, while Expert Advisors
 run in MT5 on Mac and Windows.
 
-Tested in a simulated MT5 (`tests/test_mt5.py`): 141 of 141 trades match Python on 2009-2026 prices without costs.
-It has not been compiled in MetaEditor yet.
+Tested in a simulated MT5 (`tests/test_mt5.py`). On 2009-2026 prices without costs, trades start on the same bar as
+Python in 141 of 141 cases (1D) and 819 of 819 (4h). Neither has been compiled in MetaEditor yet.
 
 - **AUTO button:** starts OFF. OFF shows the signal and removes waiting orders; an open trade is still managed.
 - **Stop loss:** sent with every order, so it stays at the broker if MT5 closes. Trailing needs MT5 running.
 - **Size:** at most 0.5% of the balance at risk. If 0.01 lot risks more than that, no order is placed.
-- **Safety stop:** no new trades after a 10% fall from the peak balance. `InpResetSafety` restarts it.
+- **Safety stop:** no new trades after a 10% fall from the peak balance. `InpResetSafety` restarts it. The 4h rules came close in the
+  backtest, with a 9.7% fall by December 2019.
 - **Passwords:** log in inside MT5 only. None belong in this repository.
