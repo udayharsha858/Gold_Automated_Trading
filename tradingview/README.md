@@ -6,6 +6,10 @@
 - `gold_scalp.pine`: scalping for 5m and 15m. **Demo only:** the rule did not pass our tests (`docs/scalp_v2_test_results.md`).
 - `gold_scalp_mtf.pine`: scalping for 5m and 15m with 30m and 1h trend and ADX confirmation, a 60-second hold rule, and our own versions of the features
   on Uday's chart. **Demo only:** it did not pass our tests (`docs/confluence_test_results.md`).
+- `gold_scalp_dip.pine`: **the current scalping demo**, for 5m. Buys dips and sells jumps in the direction of the 30m and 1h trend, holds while the movement is
+  strong, and draws equal highs and lows, CHoCH and trend line breaks. Those signs are recorded on each trade but do not change the trades. **Demo only:** profit
+  factor 0.74 over 2009-2026, 1.05 in 2024-2026 (`docs/luxalgo_layout_test_results.md`). In PineTS all 134 trades on 5m and 87 on 15m start as in Python, and all but
+  one also close at the same price. TradingView's editor shows no errors; it has not been added to a chart by us.
 
 1. Open a chart of `OANDA:XAUUSD`.
 2. Open the Pine Editor, delete the sample code, paste the whole script, then save and choose "Add to chart".

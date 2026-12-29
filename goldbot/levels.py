@@ -1,4 +1,4 @@
-"""Test the rules in docs/levels_test_plan.md. python -m goldbot.levels [results.csv]"""
+"""Test the rules in docs/levels_test_plan.md. python -m goldbot.levels [results.csv] [all]"""
 import sys
 from concurrent.futures import ProcessPoolExecutor
 
@@ -19,28 +19,30 @@ def first(hit: np.ndarray) -> int:
     return int(hit.argmax()) if hit.any() else NONE
 
 
-def setups(m: dict, d: pd.DataFrame, signal: str):
-    """Each signal in trading hours: index, side, first minute, last minute of the day."""
+def setups(m: dict, d: pd.DataFrame, signal: str, all_hours: bool = False):
+    """Each signal in trading hours: index, side, first minute, last minute of the day. With all_hours any time, up to five trading days."""
     ends, day, minute = (d[k].to_numpy() for k in ("end", "day", "minute"))
-    side = np.where((minute >= OPEN) & (minute <= SHUT), d[signal].to_numpy(), 0)
+    side = np.where(all_hours | (minute >= OPEN) & (minute <= SHUT), d[signal].to_numpy(), 0)
     on = np.flatnonzero(side)
     starts = np.searchsorted(m["t"], ends[on])
     lasts = np.searchsorted(m["t"], day[on] * 86400 + FLAT * 60) - 1
+    if all_hours:
+        lasts = np.minimum(starts + 5 * 1380, len(m["t"]) - 1)
     for i, j, last in zip(on, starts, lasts):
         if j < len(m["t"]) and m["t"][j] - ends[i] <= 300 and last > j:
             yield i, int(side[i]), int(j), int(last)
 
 
-def simulate(m: dict, d: pd.DataFrame, signal: str, entry: str, exit_: str) -> pd.DataFrame:
+def simulate(m: dict, d: pd.DataFrame, signal: str, entry: str, exit_: str, all_hours: bool = False) -> pd.DataFrame:
     t, o, h, l, c = (m[k] for k in ("t", "open", "high", "low", "close"))
     ends, day, close, D_, step = (d[k].to_numpy() for k in ("end", "day", "close", "R", "step"))
     free, today, count, rows = 0, None, 0, []
-    for i, s, j, last in setups(m, d, signal):
+    for i, s, j, last in setups(m, d, signal, all_hours):
         if j < free:
             continue
         if day[i] != today:
             today, count = day[i], 0
-        if count >= PER_DAY:
+        if count >= PER_DAY and not all_hours:
             continue
         e, D = close[i], float(D_[i])
         good, bad = (h, l) if s == 1 else (l, h)
@@ -89,12 +91,12 @@ def simulate(m: dict, d: pd.DataFrame, signal: str, entry: str, exit_: str) -> p
     return pd.DataFrame(rows, columns=["entry_time", "exit_time", "day", "side", "entry", "exit", "R", "limit_out", "best", "why", "held"])
 
 
-def pattern(m: dict, d: pd.DataFrame, signal: str) -> pd.DataFrame:
+def pattern(m: dict, d: pd.DataFrame, signal: str, all_hours: bool = False) -> pd.DataFrame:
     """Every signal on its own, one row: what came first. No costs, no trade limits; until the end of the day."""
     h, l = m["high"], m["low"]
     close, D_ = d.close.to_numpy(), d.R.to_numpy()
     rows = []
-    for i, s, j, last in setups(m, d, signal):
+    for i, s, j, last in setups(m, d, signal, all_hours):
         good, bad = (h, l) if s == 1 else (l, h)
         up, down = (good[j:last] - close[i]) * s / D_[i], (bad[j:last] - close[i]) * s / D_[i]
         sl1, sl2, tp1, tp2 = first(down <= -1), first(down <= -STOP), first(up >= 1), first(up >= 2)
@@ -111,17 +113,17 @@ def shares(x: pd.DataFrame) -> dict:
             "back_after_TP1_%": round(100 * n.tp1_back / n.tp1)}
 
 
-def test(chart: str) -> tuple[list, list, list]:
+def test(chart: str, all_hours: bool = False) -> tuple[list, list, list]:
     m, d, rows, risk, seen = load_m1(), features(load(), CHARTS[chart]), [], [], []
     for signal in SIGNALS:
-        x = pattern(m, d, signal)
+        x = pattern(m, d, signal, all_hours)
         when = pd.to_datetime(x.time, unit="s")
         for period in ("all", "2024-2026"):
             a, b = PERIODS[period]
             seen.append({"signal": signal, "chart": chart, "period": period, **shares(x[(when >= a) & (when < b)])})
         for entry in ENTRIES:
             for exit_ in EXITS:
-                x = simulate(m, d, signal, entry, exit_)
+                x = simulate(m, d, signal, entry, exit_, all_hours)
                 at = pd.to_datetime(x.entry_time, unit="s")
                 key = {"signal": signal, "entry": entry, "exit": exit_, "chart": chart}
                 for period, (a, b) in PERIODS.items():
@@ -138,7 +140,7 @@ def test(chart: str) -> tuple[list, list, list]:
 def main() -> None:
     load_m1()
     with ProcessPoolExecutor(2) as pool:
-        table, risk, seen = (pd.DataFrame(sum(x, [])) for x in zip(*pool.map(test, CHARTS)))
+        table, risk, seen = (pd.DataFrame(sum(x, [])) for x in zip(*pool.map(test, CHARTS, ["all" in sys.argv] * 2)))
     if len(sys.argv) > 1:
         table.to_csv(sys.argv[1], index=False)
         risk.to_csv(sys.argv[1].replace(".csv", "_risk.csv"), index=False)

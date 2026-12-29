@@ -43,3 +43,21 @@ together. **Demo only, no edge proven:** at BrightFunded costs and 0.25% risk th
 
 Tested in the simulated MT5 (`tests/test_mt5_scalp.py`). On real 2009-2026 prices without costs, 1,784 of Python's 1,803 trades on 5m and
 1,756 of 1,762 on 15m open in the same minute, side and price; the rest are around gaps in the price data. Not compiled in MetaEditor yet.
+
+# GoldScalpDipDemo.mq5 (5m, with the 30m and 1h trend)
+
+The current scalping demo. Same rules as `tradingview/gold_scalp_dip.pine` and the `dip` entry with the `move` exit in `goldbot/luxlayout.py`; change all
+three together. **Demo only, no edge proven:** profit factor 0.74 over 2009-2026 and 1.05 in 2024-2026 at BrightFunded costs on 5m
+(`docs/luxalgo_layout_test_results.md`). 15m also runs but did worse (0.75 and 0.83).
+
+- **Entry:** 30m and 1h agree, and a candle closes 1.17 ATR against them from its 7-candle average. 03:00-12:00 New York, about one or two trades a day.
+- **Exit:** no fixed target. In profit it closes at a candle close where movement is weak. The stop is 2.5 x ATR(200) and moves to the entry plus costs
+  once the profit is as big as the stop. Closed at 16:30 New York.
+- **Hold time:** the bot closes nothing before 60 seconds; the stop loss at the broker still can.
+- **Signs:** equal highs/lows sweep, CHoCH and trend line break in the last 24 candles are written in the order's comment (`dip: sweep choch line` or
+  `dip: none`), so MT5's history keeps them. The chart text counts wins with and without signs. They do not change the trades.
+- Demo lock, "bright" accounts signals only, AUTO starting OFF, loss limits and broker clock check are the same as for `GoldScalpDemo.mq5`.
+- Run only one bot on an account.
+
+Tested in the simulated MT5 (`tests/test_mt5_dip.py`). On real prices without costs, from four half-years between 2010 and 2026, all 756 Python trades open in
+the same minute, side and price, with one extra; 96 to 100% close at about the same price. Not compiled in MetaEditor yet.

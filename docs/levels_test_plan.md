@@ -19,3 +19,6 @@ Inside a candle the stop is assumed to come first.
 **What luck gives.** If price had no direction, a market entry with target 1 D and stop 2.1 D would win 2.1 / 3.1 = 68% of the time, and lose about
 twice as much as it wins. After a touch of SL1, TP1 would come before 2.1 D in 1.1 / 3.1 = 35% of cases. After TP1, TP2 would come before entry in
 50%. The pattern is worth something only as far as it beats these numbers and the costs.
+
+**Added after seeing parts 1 and 2, before running it:** part 1 had no trading hours and no close at 16:30, and there waiting for SL1 on 15m with TP2 made a
+little (131 trades, PF 1.20). So part 2 is repeated the same way: all hours, held up to five trading days, no daily trade limit. 36 more, 319 tries in all.
