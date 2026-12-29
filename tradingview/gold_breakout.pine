@@ -1,0 +1,101 @@
+//@version=6
+// Gold Asian-range breakout, for comparison only: it lost 27% on 2009-2020 prices in our backtest.
+// Use on a 5-minute gold chart, for example OANDA:XAUUSD (15 minutes also works and shows more history).
+// Same rules as goldbot/strategy.py. All session times are London time.
+strategy("Gold breakout (5m)", overlay = true, initial_capital = 1000000, margin_long = 5, margin_short = 5,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.25, max_labels_count = 500)
+
+rangeEndHour = input.int(7, "Range ends (London hour)", minval = 1, maxval = 12)
+entryEndHour = input.int(16, "Last entry (London hour)", minval = 8, maxval = 20)
+flatHour     = input.int(20, "Close everything (London hour)", minval = 9, maxval = 21)
+minRange     = input.float(0.30, "Smallest range (%)", step = 0.05)
+maxRange     = input.float(1.60, "Largest range (%)", step = 0.05)
+bufferPct    = input.float(0.02, "Entry buffer (%)", step = 0.01)
+maxStopPct   = input.float(0.60, "Widest stop (%)", step = 0.05)
+targetR      = input.float(2.5, "Target (x risk)", step = 0.25)
+breakevenR   = input.float(1.5, "Stop to entry after (x risk, 0 = off)", step = 0.25)
+useTrend     = input.bool(true, "Only trade with the daily trend")
+riskPct      = input.float(0.5, "Risk per trade (% of equity)", minval = 0.05, maxval = 5, step = 0.05)
+
+if not timeframe.isintraday or timeframe.multiplier > 30
+    runtime.error("Please switch the chart to 5 minutes (30 minutes at most).")
+
+// Daily trend from the last completed day, so it does not repaint
+dailyTrend() =>
+    e = ta.ema(close, 50)
+    t = close > e and close > close[20] ? 1 : close < e and close < close[20] ? -1 : 0
+    t[1]
+trend = request.security(syminfo.tickerid, "D", dailyTrend(), lookahead = barmerge.lookahead_on)
+
+LONDON = "Europe/London"
+startMin = hour(time, LONDON) * 60 + minute(time, LONDON)
+endMin = startMin + timeframe.multiplier
+newDay = ta.change(dayofmonth(time, LONDON)) != 0
+weekday = dayofweek(time, LONDON) != dayofweek.saturday and dayofweek(time, LONDON) != dayofweek.sunday
+
+var float rangeHigh = na
+var float rangeLow = na
+var float stopLevel = na
+var float targetLevel = na
+var float riskSize = na
+if newDay
+    rangeHigh := na
+    rangeLow := na
+inRange = weekday and startMin < rangeEndHour * 60
+if inRange
+    rangeHigh := na(rangeHigh) ? high : math.max(rangeHigh, high)
+    rangeLow := na(rangeLow) ? low : math.min(rangeLow, low)
+
+pos = strategy.position_size
+isNew = pos != 0 and pos[1] == 0
+mid = (rangeHigh + rangeLow) / 2
+widthPct = (rangeHigh - rangeLow) / mid * 100
+planNow = inRange and endMin >= rangeEndHour * 60 and pos == 0 and widthPct >= minRange and widthPct <= maxRange
+
+if planNow
+    buffer = mid * bufferPct / 100
+    if not useTrend or trend == 1
+        buyAt = rangeHigh + buffer
+        buyRisk = math.min(buyAt - rangeLow, buyAt * maxStopPct / 100)
+        buyQty = strategy.equity * riskPct / 100 / ((buyRisk + 0.5) * syminfo.pointvalue)
+        strategy.entry("Buy", strategy.long, qty = buyQty, stop = buyAt, oca_name = "day", oca_type = strategy.oca.cancel, alert_message = "Gold breakout: BUY filled")
+        strategy.exit("Buy exit", "Buy", stop = buyAt - buyRisk, limit = buyAt + targetR * buyRisk, alert_message = "Gold breakout: BUY closed")
+    if not useTrend or trend == -1
+        sellAt = rangeLow - buffer
+        sellRisk = math.min(rangeHigh - sellAt, sellAt * maxStopPct / 100)
+        sellQty = strategy.equity * riskPct / 100 / ((sellRisk + 0.5) * syminfo.pointvalue)
+        strategy.entry("Sell", strategy.short, qty = sellQty, stop = sellAt, oca_name = "day", oca_type = strategy.oca.cancel, alert_message = "Gold breakout: SELL filled")
+        strategy.exit("Sell exit", "Sell", stop = sellAt + sellRisk, limit = sellAt - targetR * sellRisk, alert_message = "Gold breakout: SELL closed")
+
+if isNew
+    side = pos > 0 ? 1 : -1
+    planned = pos > 0 ? rangeHigh + mid * bufferPct / 100 : rangeLow - mid * bufferPct / 100
+    riskSize := math.min(math.abs(planned - (pos > 0 ? rangeLow : rangeHigh)), planned * maxStopPct / 100)
+    stopLevel := planned - side * riskSize
+    targetLevel := planned + side * targetR * riskSize
+else if pos != 0 and breakevenR > 0
+    entry = strategy.position_avg_price
+    if pos > 0 and high >= entry + breakevenR * riskSize
+        stopLevel := math.max(stopLevel, entry)
+    if pos < 0 and low <= entry - breakevenR * riskSize
+        stopLevel := math.min(stopLevel, entry)
+    if pos > 0
+        strategy.exit("Buy exit", "Buy", stop = stopLevel, limit = targetLevel, alert_message = "Gold breakout: BUY closed")
+    else
+        strategy.exit("Sell exit", "Sell", stop = stopLevel, limit = targetLevel, alert_message = "Gold breakout: SELL closed")
+
+if endMin >= entryEndHour * 60 and pos == 0
+    strategy.cancel_all()
+if endMin >= flatHour * 60 and pos != 0
+    strategy.close_all(comment = "Session end", alert_message = "Gold breakout: closed at session end", immediately = true)
+
+// Drawing
+showRange = weekday and startMin < flatHour * 60
+plot(showRange ? rangeHigh : na, "Range high", color = color.blue, style = plot.style_linebr)
+plot(showRange ? rangeLow : na, "Range low", color = color.blue, style = plot.style_linebr)
+plot(pos != 0 ? stopLevel : na, "Stop loss", color = color.red, linewidth = 2, style = plot.style_linebr)
+plot(pos != 0 ? targetLevel : na, "Target", color = color.green, style = plot.style_linebr)
+bgcolor(inRange ? color.new(color.blue, 92) : na, title = "Asian range")
+plotshape(isNew and pos > 0, "Buy", shape.labelup, location.belowbar, color.green, text = "BUY", textcolor = color.white)
+plotshape(isNew and pos < 0, "Sell", shape.labeldown, location.abovebar, color.red, text = "SELL", textcolor = color.white)
+plotshape(pos == 0 and pos[1] != 0, "Exit", shape.xcross, location.abovebar, color.orange, text = "EXIT", textcolor = color.orange)
