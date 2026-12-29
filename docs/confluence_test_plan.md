@@ -46,3 +46,11 @@ All these years were used before, so even a pass needs new demo data.
 
 **If nothing passes**, the indicator uses the entry and exit whose weaker period has the highest profit factor at `bright` costs, averaged over
 5m and 15m, and is labelled demo only with its real result.
+
+## Added after the first 28 results, before running these four
+
+0 of 28 passed. Stops near 0.10 of the daily range and up to four trades a day let costs eat everything. So one more direct question, with no
+other change: does Uday's 30m and 1h confirmation work on the shape that lost least in the last round? Exit `wide`: stop 0.25 of the average
+daily range, target twice that, one trade in each of 03:00-06:00 and 08:00-12:00 New York, for the entries `day_break` and `combo`, on 5m and 15m.
+Same 60-second rule, costs and pass marks. 163 tries in all. The script then uses the best of all 30 non-random entry and exit pairs by the
+measure above.
