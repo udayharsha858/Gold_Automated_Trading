@@ -54,3 +54,16 @@ other change: does Uday's 30m and 1h confirmation work on the shape that lost le
 daily range, target twice that, one trade in each of 03:00-06:00 and 08:00-12:00 New York, for the entries `day_break` and `combo`, on 5m and 15m.
 Same 60-second rule, costs and pass marks. 163 tries in all. The script then uses the best of all 30 non-random entry and exit pairs by the
 measure above.
+
+## Added after reading Uday's settings to the end, before running these twelve
+
+The four wide-stop tries did not pass either. The first reading of the settings had stopped before the end. The full reading, and the same layout on
+5m, 15m, 30m, 1h and 4h, adds three things not tested yet:
+
+| Entry | From | Rule (buy side) |
+|---|---|---|
+| `order_block` | Order blocks: length 5, close mitigation | After a close above a 5-candle swing high, the first return to the lowest candle of that move, closing above its low |
+| `smart_trail` | Smart Trail | Close crosses above a 3 ATR trailing stop |
+| `strong_break` | Trend strength differs by timeframe on Uday's layout | `day_break`, only when ADX 14 is at least 22 on both 30m and 1h |
+
+Exits `target` and `wide`, on 5m and 15m, everything else the same: 12 more, 175 tries in all. The script uses the best of all pairs by the same measure.

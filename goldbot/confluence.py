@@ -15,9 +15,10 @@ from .scalp_v2 import CHARTS, PERIODS, trail_side, window_of
 from .trend import signal_bars
 
 PARTS = ("contrarian", "divergence", "choch", "catcher", "eq_sweep")
-ENTRIES = PARTS + ("day_break", "combo", "random")
+LATER = ("order_block", "smart_trail", "strong_break")                            # added to the plan last, not tested with the "lux" exit
+ENTRIES = PARTS + ("day_break", "combo", "random") + LATER
 EXITS = ("target", "lux")
-WIDE = ("day_break", "combo", "random")                                            # entries also tested with the "wide" exit
+WIDE = ("day_break", "combo", "random") + LATER                                          # entries also tested with the "wide" exit
 COSTS = {"free": (0.0, 0.0), "just": (0.10, 0.10), "bright": (0.28, 0.10), "double": (0.56, 0.20)}     # spread with commission, slippage per market or stop fill
 OPEN, SHUT, FLAT = 10 * 60, 19 * 60, 23 * 60 + 30
 REWARD, COVER, PER_DAY, HOLD, RISK = 1.5, 0.50, 4, 60, 0.0025
@@ -95,9 +96,24 @@ def equal_sweep(l: np.ndarray, c: np.ndarray, atr: np.ndarray, n: int = 3) -> np
     return out
 
 
-def confirmed(bars: pd.DataFrame, ends: np.ndarray) -> np.ndarray:
-    """Direction that 30m and 1h agree on, from their last finished candles."""
-    sides = []
+def order_block(h: np.ndarray, l: np.ndarray, c: np.ndarray, n: int = 5) -> np.ndarray:
+    """Buy side. First return to the lowest candle of the move that broke the last swing high, closing above its low."""
+    tops, out, top, at, block = pivots(-h, n), np.zeros(len(c), bool), np.inf, 0, None
+    for i in range(len(c)):
+        if block and l[i] <= block[1]:
+            out[i] = c[i] > block[0]
+            block = None
+        if tops[i]:
+            top, at = h[i - n], i - n
+        if c[i] > top:
+            k = at + int(l[at:i].argmin())
+            block, top = (l[k], h[k]), np.inf
+    return out
+
+
+def confirmed(bars: pd.DataFrame, ends: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Direction that 30m and 1h agree on, and whether both have ADX at 22 or more, from their last finished candles."""
+    sides, strong = [], np.ones(len(ends), bool)
     for name in ("30min", "1h"):
         x, _ = signal_bars(bars, name)
         way = trail_side(x.close.to_numpy(), true_range(x.high, x.low, x.close).rolling(20).mean().to_numpy())
@@ -106,7 +122,8 @@ def confirmed(bars: pd.DataFrame, ends: np.ndarray) -> np.ndarray:
         side[:100] = 0
         at = np.searchsorted((x.index + pd.Timedelta(name)).as_unit("s").asi8, ends, side="right") - 1
         sides.append(np.where(at >= 0, side[at], 0))
-    return np.where(sides[0] == sides[1], sides[0], 0)
+        strong &= adx(x)[at] >= 22
+    return np.where(sides[0] == sides[1], sides[0], 0), strong
 
 
 def prepare(bars: pd.DataFrame, seconds: int) -> pd.DataFrame:
@@ -114,7 +131,7 @@ def prepare(bars: pd.DataFrame, seconds: int) -> pd.DataFrame:
     d["end"] = (d.index + pd.Timedelta(seconds=seconds)).as_unit("s").asi8
     d["day"] = d.index.as_unit("s").asi8 // 86400
     d["minute"] = ((d.end - d.day * 86400) // 60).astype(int)
-    d["way"] = confirmed(bars, d.end.to_numpy())
+    d["way"], strong = confirmed(bars, d.end.to_numpy())
     x, _ = signal_bars(bars, "1D")
     size = true_range(x.high, x.low, x.close).rolling(20).mean().shift()
     d["D"] = pd.Series(size.to_numpy(), index=x.index.as_unit("s").asi8 // 86400).reindex(d.day).to_numpy()
@@ -133,6 +150,10 @@ def prepare(bars: pd.DataFrame, seconds: int) -> pd.DataFrame:
     d["eq_sweep"] = equal_sweep(l, c, a).astype(int) - equal_sweep(-h, -c, a).astype(int)
     top, bottom = d.high.groupby(d.day).cummax().groupby(d.day).shift(), d.low.groupby(d.day).cummin().groupby(d.day).shift()
     d["day_break"] = np.where(c > top, 1, np.where(c < bottom, -1, 0))
+    d["strong_break"] = np.where(strong, d.day_break, 0)
+    big = trail_side(c, a, 3.0)
+    d["smart_trail"] = np.where(big != before(big), big, 0)
+    d["order_block"] = order_block(h, l, c).astype(int) - order_block(-l, -h, -c).astype(int)
     d["combo"] = 0
     for s in (1, -1):
         votes = sum((d[k] == s).rolling(6, min_periods=1).max() for k in PARTS)
@@ -239,7 +260,7 @@ def rate(x: pd.DataFrame, cost: str) -> dict:
 def test(chart: str) -> list[dict]:
     m, d, rows = load_m1(), prepare(load(), CHARTS[chart]), []
     for entry in ENTRIES:
-        for exit_ in EXITS + (("wide",) if entry in WIDE else ()):
+        for exit_ in (("target",) if entry in LATER else EXITS) + (("wide",) if entry in WIDE else ()):
             x = simulate(m, d, entry, exit_, CHARTS[chart])
             when = pd.to_datetime(x.entry_time, unit="s")
             for cost in COSTS:
