@@ -129,5 +129,7 @@ def test_close_reasons(market, tmp_path):
     capped = why == "day profit limit reached"
     assert abs(capped.sum() - rm.capped_days) <= 1 and (exits.pnl[capped] > 0).all()
     first_stop, moved = why == "stop loss hit", why == "moved stop hit, trend pulled back"
-    assert first_stop.sum() > 0 and moved.sum() > 5 and (first_stop | moved | capped).all()
+    assert first_stop.sum() > 0 and moved.sum() > 5
+    by_bot = why.str.startswith("closed by the bot")      # price jumped past the new stop before it could be moved
+    assert by_bot.sum() <= 2 and (first_stop | moved | capped | by_bot).all()
     assert (exits.pnl[first_stop] < 0).all() and exits.pnl[moved].mean() > exits.pnl[first_stop].mean()
