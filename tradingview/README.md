@@ -3,6 +3,7 @@
 - `gold_trend_auto.pine`: trend rules on the chart's own timeframe. Changing the timeframe changes the signals.
 - `gold_trend.pine`: daily signals on every chart. The MT5 bot follows this one.
 - `gold_breakout.pine`: the session breakout, for comparison.
+- `gold_scalp.pine`: scalping for 5m and 15m. **Demo only:** the rule did not pass our tests (`docs/scalp_v2_test_results.md`).
 
 1. Open a chart of `OANDA:XAUUSD`.
 2. Open the Pine Editor, delete the sample code, paste the whole script, then save and choose "Add to chart".
@@ -44,6 +45,17 @@ TradingView adds its own arrows and size numbers, and a script cannot turn those
 
 A strategy runs only when a candle closes, so a trade filled inside a candle shows there after that candle closes. An order already
 placed at the broker fills by itself. `gold_trend_auto.pine` also closes the day at +3%; the "Exit rule" item shows that price.
+
+## The scalping script
+
+Choose the account under YOUR ACCOUNT. It sets the lot size on the dashboard and the safety stops; "My own numbers" takes any other
+account. If the smallest lot risks more than your limit, the dashboard says TOO BIG. `docs/account_check.md` has the tests behind the defaults.
+
+- The safety stops follow the script's own test trades. It cannot see your broker account, so watch the real limits there.
+- Trades on the chart are charged $0.50 an ounce in all, whichever account is chosen, because a script cannot change that by itself.
+- In PineTS, 138 of 138 trades on 5m (from August 2025) and 354 of 354 on 15m (from October 2023) start on the same candle as in Python;
+  135 and 349 also have the same exit. The rest are price gaps and early holiday closes, where the script holds until trading resumes.
+- It has not been run in TradingView by us.
 
 ## If the drawings do not move with the candles
 

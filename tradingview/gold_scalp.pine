@@ -1,0 +1,337 @@
+//@version=6
+// Gold scalping for 5m and 15m charts. DEMO ONLY: not proven. Add it to a gold chart, for example OANDA:XAUUSD. Nothing to set.
+// Same rules as "day_break" with the plain exit in goldbot/scalp_v2.py. Results: docs/scalp_v2_test_results.md.
+// Buy when a candle closes above the day's high so far, sell when it closes below the day's low so far, only
+//   - in the direction of the last finished 4h candle: past a 3 ATR trailing stop and past its 200-candle EMA
+//   - 03:00-06:00 and 08:00-12:00 New York, one trade in each
+// Stop: 0.25 of the 20-day average daily range. Target: twice that. Everything closes at 16:30 New York.
+// Costs on the chart: 0.25 per ounce per fill = half of a 0.30 spread plus 0.10 slippage. That is close to BrightFunded's.
+// The account section sets the lot size, the safety stops and the too-big-lot warning. Results: docs/account_check.md.
+strategy("Gold scalp 5m/15m (demo only)", overlay = true, initial_capital = 1000000, margin_long = 5, margin_short = 5,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.25, max_labels_count = 500, max_lines_count = 500,
+     fill_orders_on_standard_ohlc = true)
+
+// Settings, in the order they are shown.
+DASH = "DASHBOARD: choose what you see"
+showPanel   = input.bool(true, "Show the dashboard", group = DASH, display = display.none)
+dNow        = input.bool(true, "What to do now", group = DASH, tooltip = "The demo only label always shows.", display = display.none)
+dEntry      = input.bool(true, "Entry price", group = DASH, display = display.none)
+dStop       = input.bool(true, "Stop loss", group = DASH, display = display.none)
+dTarget     = input.bool(true, "Target", group = DASH, display = display.none)
+dLast       = input.bool(true, "Last trade: profit or loss", group = DASH, display = display.none)
+dWhy        = input.bool(true, "Last trade: why it closed", group = DASH, display = display.none)
+dPrices     = input.bool(false, "Last trade: prices and time", group = DASH, display = display.none)
+dExit       = input.bool(false, "Exit rule", group = DASH, display = display.none)
+dTrend      = input.bool(false, "Trend", group = DASH, display = display.none)
+dOpen       = input.bool(false, "Open trade profit", group = DASH, display = display.none)
+dDay        = input.bool(false, "Today's profit", group = DASH, display = display.none)
+dRisk       = input.bool(true, "Lot size", group = DASH, display = display.none)
+dTest       = input.bool(false, "Our test result for this chart", group = DASH, display = display.none)
+dHelp       = input.bool(false, "Instructions in words", group = DASH, display = display.none)
+panelPlace  = input.string("Bottom center", "Position", options = ["Bottom center", "Bottom right", "Bottom left", "Middle right", "Middle left", "Top center", "Top right", "Top left"], group = DASH, display = display.none)
+perRow      = input.int(7, "Items in a row", minval = 1, maxval = 14, group = DASH, display = display.none)
+panelSize   = input.string("Small", "Text size", options = ["Tiny", "Small", "Normal", "Large"], group = DASH, display = display.none)
+panelSolid  = input.int(60, "Background opacity (%)", minval = 0, maxval = 100, step = 5, group = DASH, display = display.none)
+themeColors = input.bool(true, "Text and background follow the chart theme", group = DASH, tooltip = "Untick to use the two colors below.", display = display.none)
+textColor   = input.color(color.white, "Text color", group = DASH, display = display.none)
+backColor   = input.color(#1e3a5f, "Background color", group = DASH, display = display.none)
+buyColor    = input.color(color.green, "Buy color", group = DASH, display = display.none)
+sellColor   = input.color(color.red, "Sell color", group = DASH, display = display.none)
+warnColor   = input.color(color.orange, "Caution color", group = DASH, display = display.none)
+
+ACCT = "YOUR ACCOUNT: lot size and safety stops"
+BRIGHT = "BrightFunded 2-Step Bright $50,000"
+JUST = "JustMarkets Raw Spread $500"
+OWN = "My own numbers"
+accountName = input.string(BRIGHT, "Account", options = [BRIGHT, JUST, OWN], group = ACCT, tooltip = "Sets the size, spread and commission. For anything else choose My own numbers and fill in the next three.", display = display.none)
+ownSize     = input.float(10000, "My own: account size ($)", minval = 1, group = ACCT, display = display.none)
+ownSpread   = input.float(0.30, "My own: gold spread ($)", minval = 0, step = 0.01, group = ACCT, display = display.none)
+ownFee      = input.float(0.0, "My own: commission per lot, open and close together ($)", minval = 0, step = 0.5, group = ACCT, display = display.none)
+slippage    = input.float(0.10, "Slippage per fill ($)", minval = 0, step = 0.05, group = ACCT, display = display.none)
+riskPct     = input.float(0.25, "Risk per trade (% of equity)", minval = 0.05, maxval = 5, step = 0.05, group = ACCT, display = display.none)
+dayLoss     = input.float(3.0, "No new trades if the day could lose this much (%, 0 = off)", minval = 0, step = 0.5, group = ACCT, tooltip = "2-Step Bright is listed with a 4% daily limit. This stops earlier.", display = display.none)
+totalLoss   = input.float(6.0, "No new trades if the account could lose this much (%, 0 = off)", minval = 0, step = 0.5, group = ACCT, tooltip = "2-Step Bright is listed with an 8% total limit. This stops earlier. Counted from the date below.", display = display.none)
+startDate   = input.time(timestamp("29 Dec 2026 00:00 +0000"), "Count the total loss from", group = ACCT, display = display.none)
+skipNews    = input.bool(false, "No new trades within 5 minutes of 8:30 and 10:00 am New York", group = ACCT, tooltip = "The usual times of big US news. Funded prop accounts often forbid opening trades then. It applies every day, because the script has no news calendar.", display = display.none)
+accountSize = accountName == BRIGHT ? 50000 : accountName == JUST ? 500 : ownSize
+cost = (accountName == BRIGHT ? 0.20 + 0.08 : accountName == JUST ? 0.04 + 0.06 : ownSpread + ownFee / 100) + 2 * slippage
+
+LOOK = "CHART MARKS AND LINES"
+showMarks   = input.bool(true, "BUY, SELL and EXIT marks", group = LOOK, display = display.none)
+pastTrades  = input.int(10, "Past trades to draw", minval = 0, maxval = 150, group = LOOK, display = display.none)
+markPrices  = input.bool(false, "Prices and results on the marks", group = LOOK, tooltip = "Off: point at a mark to see them.", display = display.none)
+markWhy     = input.bool(false, "Close reason on the marks", group = LOOK, display = display.none)
+strength    = input.int(35, "Marks and lines opacity (%)", minval = 5, maxval = 100, step = 5, group = LOOK, display = display.none)
+showLines   = input.bool(true, "Trend, stop and trade lines", group = LOOK, display = display.none)
+showNow     = input.bool(true, "Current entry and stop prices", group = LOOK, display = display.none)
+faint = 100 - strength
+inkFaint = math.max(0, 100 - strength * 2)     // words stay easier to read than shapes
+
+RULES = "TRADING RULES: these change the trades"
+stopPart    = input.float(0.25, "Stop (part of the average daily range)", minval = 0.05, step = 0.05, group = RULES, display = display.none)
+targetPart  = input.float(0.50, "Target (part of the average daily range)", minval = 0.05, step = 0.05, group = RULES, display = display.none)
+allowShort  = input.bool(true, "Allow sell trades", group = RULES, display = display.none)
+dayProfit   = input.float(3.0, "Close the day at this profit (% of equity, 0 = off)", minval = 0, step = 0.5, group = RULES, display = display.none)
+
+goldChart = str.contains(str.upper(syminfo.ticker), "XAU") or str.contains(str.upper(syminfo.ticker), "GOLD") or str.contains(str.upper(syminfo.ticker), "GC")
+chartOk = timeframe.isminutes and (timeframe.multiplier == 5 or timeframe.multiplier == 15)
+
+// Direction from 4h candles: +1 above both the trailing stop and the EMA, -1 below both, 0 otherwise
+bigTrend() =>
+    a = ta.sma(ta.tr(true), 20)
+    e = ta.ema(close, 200)
+    var int way = 0
+    var float level = na
+    if not na(a)
+        if way == 0
+            way := 1
+            level := close - 3 * a
+        else if (close - level) * way < 0
+            way := -way
+            level := close - way * 3 * a
+        else
+            level := way == 1 ? math.max(level, close - 3 * a) : math.min(level, close + 3 * a)
+    bar_index < 200 ? 0 : way == 1 and close > e ? 1 : way == -1 and close < e ? -1 : 0
+finishedTrend() =>
+    t = bigTrend()
+    t[1]
+finishedRange() =>
+    a = ta.sma(ta.tr(true), 20)
+    a[1]
+standard = ticker.standard(syminfo.tickerid)
+trendBefore = request.security(standard, "240", finishedTrend(), lookahead = barmerge.lookahead_on)
+trendNow = request.security(standard, "240", bigTrend())
+dayRange = request.security(standard, "D", finishedRange(), lookahead = barmerge.lookahead_on)
+
+// Clock. The day starts at 17:00 New York; 7 hours are added so that it starts at midnight.
+NEWYORK = "America/New_York"
+SHIFT = 7 * 3600000
+dayOf(int t) => dayofmonth(t + SHIFT, NEWYORK)
+clock(int t) => hour(t + SHIFT, NEWYORK) * 60 + minute(t + SHIFT, NEWYORK)
+endMin = clock(time) + timeframe.multiplier
+// The candle that ends together with a 4h candle already knows that 4h candle
+trend = endMin % 240 == 0 ? trendNow : trendBefore
+newDay = dayOf(time) != dayOf(nz(time[1], time))
+WINDOW1 = 10 * 60
+WINDOW2 = 15 * 60
+window(int m) => m > WINDOW1 and m <= WINDOW1 + 180 ? 1 : m > WINDOW2 and m <= WINDOW2 + 240 ? 2 : 0
+
+// The day's high and low before this candle
+var float dayHigh = na
+var float dayLow = na
+var float highBefore = na
+var float lowBefore = na
+highBefore := newDay ? na : dayHigh
+lowBefore := newDay ? na : dayLow
+dayHigh := newDay or na(dayHigh) ? high : math.max(dayHigh, high)
+dayLow := newDay or na(dayLow) ? low : math.min(dayLow, low)
+
+// Daily profit cap, counted from the equity at the end of the day before
+lastOfDay = dayOf(time_close) != dayOf(time)
+var float dayStart = na
+if na(dayStart) or lastOfDay
+    dayStart := strategy.equity
+else if newDay and not lastOfDay[1]
+    dayStart := strategy.equity[1]    // the day before closed early
+dayGoal = dayStart * (1 + dayProfit / 100)
+bankedEquity = strategy.equity - strategy.openprofit
+pos = strategy.position_size
+closedBefore = nz(strategy.closedtrades[1])
+var float startEquity = na
+if na(startEquity) and time_close >= startDate
+    startEquity := bankedEquity
+afterLoss = bankedEquity - strategy.equity * riskPct / 100     // equity if the next trade is a full loss
+dayStopped = dayLoss > 0 and pos == 0 and afterLoss < dayStart * (1 - dayLoss / 100)
+totalStopped = totalLoss > 0 and pos == 0 and afterLoss < nz(startEquity) * (1 - totalLoss / 100)
+dayDone = dayProfit > 0 and pos == 0 and bankedEquity >= dayGoal * 0.9995
+
+var int usedWindow = 0
+var float tradeRisk = na
+var float stopLevel = na
+var float targetLevel = na
+var int orderSide = 0
+if newDay
+    usedWindow := 0
+nowWindow = window(endMin)
+risk = stopPart * dayRange
+newsTime = skipNews and (math.abs(endMin - 930) <= 5 or math.abs(endMin - 1020) <= 5)
+allowed = chartOk and trend != 0 and (trend == 1 or allowShort) and not na(risk) and not dayDone and not dayStopped and not totalStopped
+orderSide := 0
+if allowed and not newsTime and pos == 0 and nowWindow > 0 and nowWindow != usedWindow
+    if trend == 1 and close > highBefore
+        orderSide := 1
+    else if trend == -1 and close < lowBefore
+        orderSide := -1
+if orderSide != 0
+    usedWindow := nowWindow
+    tradeRisk := risk
+    qty = math.min(strategy.equity * riskPct / 100 / (risk + cost), strategy.equity * 10 / close) / syminfo.pointvalue
+    goalMove = dayProfit > 0 ? (dayGoal - bankedEquity) / (qty * syminfo.pointvalue) + 0.5 : na
+    move = math.min(risk * targetPart / stopPart, nz(goalMove, 1e9))
+    stopLevel := close - orderSide * risk
+    targetLevel := close + orderSide * move
+    if orderSide == 1
+        strategy.entry("Buy", strategy.long, qty = qty, comment = " ", alert_message = "Gold scalp DEMO: BUY now")
+        strategy.exit("Buy exit", "Buy", loss = risk / syminfo.mintick, profit = move / syminfo.mintick, comment = " ", alert_message = "Gold scalp DEMO: BUY closed")
+    else
+        strategy.entry("Sell", strategy.short, qty = qty, comment = " ", alert_message = "Gold scalp DEMO: SELL now")
+        strategy.exit("Sell exit", "Sell", loss = risk / syminfo.mintick, profit = move / syminfo.mintick, comment = " ", alert_message = "Gold scalp DEMO: SELL closed")
+if pos != 0 and pos[1] == 0
+    // The order filled at this candle's open: measure from the real entry price
+    shift = strategy.position_avg_price - (pos > 0 ? stopLevel + tradeRisk : stopLevel - tradeRisk)
+    stopLevel += shift
+    targetLevel += shift
+
+FLAT = 23 * 60 + 30
+if endMin >= FLAT and pos != 0
+    strategy.close_all(comment = " ", alert_message = "Gold scalp DEMO: closed at the end of the day", immediately = true)
+
+// Drawing. force_overlay keeps everything on the price chart.
+plot(pos != 0 ? stopLevel : na, "Stop loss", color = color.new(color.red, faint), style = plot.style_linebr, display = showLines ? display.pane : display.none, force_overlay = true)
+plot(pos != 0 ? targetLevel : na, "Target", color = color.new(color.green, faint), style = plot.style_linebr, display = showLines ? display.pane : display.none, force_overlay = true)
+
+// Every trade: small see-through marks and a thin line. Point at a mark to see its prices, result and close reason.
+// The marks sit on the opposite side of the candle from TradingView's own arrows, so they do not overlap.
+price(float p) => str.tostring(p, "#,##0.00")
+var marks = array.new<label>()
+var paths = array.new<line>()
+mark(int t, string words, string details, bool above, color c) =>
+    array.push(marks, label.new(t, na, words, xloc = xloc.bar_time, yloc = above ? yloc.abovebar : yloc.belowbar, style = above ? label.style_label_down : label.style_label_up, color = color.new(c, 100 - strength / 2), textcolor = color.new(c, inkFaint), size = size.small, tooltip = details, force_overlay = true))
+drawEntry(int t, float p, bool isBuy) =>
+    word = isBuy ? "BUY" : "SELL"
+    mark(t, word + (markPrices ? " " + price(p) : ""), word + " " + price(p), isBuy, isBuy ? color.green : color.red)
+
+riskBefore = tradeRisk[1]
+var int drawnEntry = 0
+var string lastWhy = ""
+if strategy.closedtrades > closedBefore
+    for i = closedBefore to strategy.closedtrades - 1
+        profit = strategy.closedtrades.profit(i)
+        isBuy = strategy.closedtrades.size(i) > 0
+        x1 = strategy.closedtrades.entry_time(i)
+        y1 = strategy.closedtrades.entry_price(i)
+        x2 = strategy.closedtrades.exit_time(i)
+        y2 = strategy.closedtrades.exit_price(i)
+        share = profit / (strategy.equity - profit) * 100
+        result = (share > 0 ? "+" : "") + str.tostring(share, "0.0") + "%"
+        gained = (y2 - y1) * (isBuy ? 1 : -1)
+        lastWhy := gained <= -riskBefore + 0.01 ? "stop loss hit" : gained >= riskBefore * targetPart / stopPart - 0.01 ? "target reached" : clock(x2) + timeframe.multiplier >= FLAT ? "end of day" : "day profit limit"
+        if pastTrades > 0
+            if x1 != drawnEntry and showMarks
+                drawEntry(x1, y1, isBuy)
+            if showLines
+                array.push(paths, line.new(x1, y1, x2, y2, xloc = xloc.bar_time, color = color.new(profit > 0 ? color.green : color.red, faint), style = line.style_dotted, width = 1, force_overlay = true))
+            if showMarks
+                mark(x2, "EXIT" + (markPrices ? " " + price(y2) + "\n" + result : "") + (markWhy ? "\n" + lastWhy : ""), "EXIT " + price(y2) + "\nResult " + result + "\nWhy: " + lastWhy, not isBuy, color.gray)
+        drawnEntry := x1
+if strategy.opentrades > 0
+    openedAt = strategy.opentrades.entry_time(0)
+    if openedAt != drawnEntry
+        if showMarks
+            drawEntry(openedAt, strategy.opentrades.entry_price(0), strategy.opentrades.size(0) > 0)
+        drawnEntry := openedAt
+while array.size(marks) > pastTrades * 2 + (strategy.opentrades > 0 ? 1 : 0)
+    label.delete(array.shift(marks))
+while array.size(paths) > pastTrades
+    line.delete(array.shift(paths))
+
+// A strategy skips the live candle until it closes, so barstate.islast alone would draw nothing after loading
+lastRun = barstate.islast or barstate.islastconfirmedhistory
+ago(int t) =>
+    hours = math.round((time_close - t) / 3600000)
+    hours < 1 ? "just now" : hours < 48 ? str.tostring(hours) + " hours ago" : str.tostring(math.round(hours / 24)) + " days ago"
+
+// What to do now, for trading by hand
+nextWindow = window(clock(time_close) + timeframe.multiplier)
+watching = allowed and pos == 0 and orderSide == 0 and nextWindow > 0 and nextWindow != usedWindow
+isUp = pos != 0 ? pos > 0 : orderSide != 0 ? orderSide == 1 : trend == 1
+word = isUp ? "BUY" : "SELL"
+waiting = orderSide != 0 or watching
+nowEntry = pos != 0 ? strategy.position_avg_price : orderSide != 0 ? close : watching ? (isUp ? dayHigh : dayLow) : na
+nowStop = pos != 0 or orderSide != 0 ? stopLevel : watching ? nowEntry - (isUp ? risk : -risk) : na
+nowTarget = pos != 0 or orderSide != 0 ? targetLevel : watching ? nowEntry + (isUp ? 1 : -1) * risk * targetPart / stopPart : na
+usable = chartOk and goldChart
+caution = not usable
+action = not chartOk ? "USE 5m OR 15m" : not goldChart ? "MADE FOR GOLD" : pos != 0 ? "HOLD " + word : orderSide != 0 ? word + " NOW" : dayDone ? "DONE FOR TODAY" : totalStopped ? "STOP: ACCOUNT LOSS LIMIT" : dayStopped ? "STOP: DAY LOSS LIMIT" : watching ? "WAIT for " + word : "WAIT"
+actionColor = caution ? warnColor : pos == 0 and orderSide == 0 ? color.gray : isUp ? buyColor : sellColor
+advice = "Demo only: this rule is not proven.\n" + (not usable ? "Use a 5m or 15m gold chart." :
+     pos != 0 ? word + " trade is open. Stop loss " + price(nowStop) + ", target " + price(nowTarget) + ". Close it at 4:30 pm New York if neither is reached." :
+     orderSide != 0 ? word + " at the market price now, stop loss " + price(nowStop) + ", target " + price(nowTarget) + "." :
+     watching ? word + " only if a candle closes " + (isUp ? "above " : "below ") + price(nowEntry) + "." :
+     "No trade now. Trades start 3-6 am and 8 am-12 pm New York, one in each, with the 4h trend.")
+todayStart = lastOfDay ? nz(dayStart[1], dayStart) : dayStart
+
+// Current prices to use, drawn at the right edge
+var line entryLine = na
+var label entryTag = na
+var line stopLine = na
+var label stopTag = na
+// These prices are for acting on now, so their text is stronger than on the past marks
+tag(float y, string words, color c) => label.new(bar_index + 6, y, words + price(y), style = label.style_label_left, color = color.new(c, 100 - strength / 2), textcolor = color.new(c, inkFaint / 3), size = size.small, force_overlay = true)
+edge(float y, color c) => line.new(bar_index, y, bar_index + 6, y, color = color.new(c, faint), width = 1, force_overlay = true)
+if lastRun and showNow
+    line.delete(entryLine)
+    label.delete(entryTag)
+    line.delete(stopLine)
+    label.delete(stopTag)
+    if not na(nowEntry)
+        entryLine := edge(nowEntry, caution ? color.gray : color.teal)
+        entryTag := tag(nowEntry, pos != 0 or orderSide != 0 ? "Entry " : isUp ? "Buy if close above " : "Sell if close below ", caution ? color.gray : color.teal)
+    if not na(nowStop)
+        stopLine := edge(nowStop, caution ? color.gray : color.red)
+        stopTag := tag(nowStop, "Stop loss ", caution ? color.gray : color.red)
+
+// Dashboard. By default in the chart's own colors, so it suits dark and light themes
+INK = themeColors ? chart.fg_color : textColor
+place = panelPlace == "Bottom right" ? position.bottom_right : panelPlace == "Bottom left" ? position.bottom_left : panelPlace == "Middle right" ? position.middle_right : panelPlace == "Middle left" ? position.middle_left : panelPlace == "Top center" ? position.top_center : panelPlace == "Top right" ? position.top_right : panelPlace == "Top left" ? position.top_left : position.bottom_center
+letters = panelSize == "Tiny" ? size.tiny : panelSize == "Normal" ? size.normal : panelSize == "Large" ? size.large : size.small
+var table panel = table.new(place, 14, 30, bgcolor = color.new(themeColors ? chart.bg_color : backColor, 100 - panelSolid), frame_width = 1, frame_color = color.new(color.gray, 70), force_overlay = true)
+var titles = array.new<string>()
+var values = array.new<string>()
+var inks = array.new<color>()
+var bool merged = false
+add(bool wanted, string title, string value, color ink) =>
+    if wanted
+        array.push(titles, title)
+        array.push(values, value)
+        array.push(inks, ink)
+signed(float x) => (x > 0 ? "+" : "") + str.tostring(x, "0.0") + "%"
+
+if lastRun and showPanel
+    array.clear(titles)
+    array.clear(values)
+    array.clear(inks)
+    n = strategy.closedtrades - 1
+    lastWon = n >= 0 and strategy.closedtrades.profit(n) > 0
+    lastText = n < 0 ? "None yet" : (strategy.closedtrades.size(n) > 0 ? "BUY " : "SELL ") + (lastWon ? "profit" : "loss")
+    // Lot size for the user's own account, the same share of it as in the script
+    // One 0.01 lot is 1 ounce, so its full loss in dollars is the stop distance plus costs
+    lotRisk = (pos != 0 ? tradeRisk : risk) + cost
+    lots = math.floor(math.min(accountSize * riskPct / 100 / lotRisk, accountSize * 10 / close) + 0.000001) / 100
+    tooBig = lots < 0.01
+    add(dNow or caution, "Now", action, actionColor)
+    add(dEntry, pos != 0 or orderSide != 0 ? word + " entry" : watching ? (isUp ? "BUY if close above" : "SELL if close below") : "Entry", na(nowEntry) ? "-" : price(nowEntry), INK)
+    add(dStop, "Stop loss", na(nowStop) ? "-" : price(nowStop), INK)
+    add(dTarget, "Target", na(nowTarget) ? "-" : price(nowTarget), INK)
+    add(dLast or dWhy, "Last trade", not dLast ? (n < 0 ? "None yet" : lastWhy) : lastText + (dWhy and n >= 0 ? ", " + lastWhy : ""), INK)
+    add(dPrices, "Last trade prices", n < 0 ? "-" : price(strategy.closedtrades.entry_price(n)) + " to " + price(strategy.closedtrades.exit_price(n)) + "\n" + ago(strategy.closedtrades.exit_time(n)), INK)
+    add(dExit, "Exit rule", "stop loss, target\nor 4:30 pm New York", INK)
+    add(dTrend, "Trend", trend == 1 ? "up" : trend == -1 ? "down" : "unclear", INK)
+    add(dOpen, "Open trade", pos == 0 ? "-" : signed(strategy.openprofit / (strategy.equity - strategy.openprofit) * 100), pos == 0 ? INK : strategy.openprofit > 0 ? buyColor : sellColor)
+    add(dDay, "Today", signed((strategy.equity / todayStart - 1) * 100) + (dayProfit > 0 ? " (limit +" + str.tostring(dayProfit) + "%)" : ""), INK)
+    add((dRisk or tooBig) and usable, "Lot size", na(lots) ? "-" : tooBig ? "TOO BIG: 0.01 lot risks\n" + str.tostring(lotRisk / accountSize * 100, "0.0") + "%, your limit is " + str.tostring(riskPct) + "%" : str.tostring(lots, "0.00") + " (risk $" + str.tostring(lots * 100 * lotRisk, "#,##0") + ")", tooBig ? warnColor : INK)
+    add(dTest, "Our test 2009-2026", timeframe.multiplier == 15 ? "BrightFunded costs -10.3%\nJustMarkets costs +6.4%" : "BrightFunded costs -7.1%\nJustMarkets costs +12.2%", warnColor)
+    add(true, "Status", "DEMO ONLY, not proven", warnColor)
+    count = array.size(titles)
+    if count > 0
+        for i = 0 to count - 1
+            c = i % perRow
+            r = 2 * math.floor(i / perRow)
+            table.cell(panel, c, r, array.get(titles, i), text_color = color.new(INK, 40), text_size = size.tiny)
+            table.cell(panel, c, r + 1, array.get(values, i), text_color = array.get(inks, i), text_size = letters)
+    if dHelp
+        bottom = 2 * math.ceil(count / perRow)
+        table.cell(panel, 0, bottom, advice, text_color = INK, text_size = letters)
+        if not merged and math.min(count, perRow) > 1
+            table.merge_cells(panel, 0, bottom, math.min(count, perRow) - 1, bottom)
+            merged := true

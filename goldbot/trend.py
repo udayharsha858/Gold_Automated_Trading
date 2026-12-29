@@ -101,7 +101,7 @@ def run_trend(bars, cfg=TrendConfig(), risk=RiskConfig(), costs=CostConfig(), tr
                 per_oz = (exit_ - pos["entry"]) * s - costs.spread - 2 * costs.slippage - pos["swap"]
                 rm.record(per_oz * pos["ounces"])
                 trades.append({"side": s, "entry_time": pos["entry_time"], "exit_time": times[j], "entry": pos["entry"],
-                               "exit": exit_, "pnl": per_oz * pos["ounces"], "r": per_oz / pos["risk"]})
+                               "exit": exit_, "pnl": per_oz * pos["ounces"], "r": per_oz / pos["risk"], "risk": pos["risk"]})
                 pos = None
                 if rm.equity >= cap:
                     day_closed = True
@@ -114,7 +114,7 @@ def run_trend(bars, cfg=TrendConfig(), risk=RiskConfig(), costs=CostConfig(), tr
                     per_oz = (exit_ - pos["entry"]) * s - fees - pos["swap"]
                     rm.record(per_oz * pos["ounces"])
                     trades.append({"side": s, "entry_time": pos["entry_time"], "exit_time": times[j], "entry": pos["entry"],
-                                   "exit": exit_, "pnl": per_oz * pos["ounces"], "r": per_oz / pos["risk"]})
+                                   "exit": exit_, "pnl": per_oz * pos["ounces"], "r": per_oz / pos["risk"], "risk": pos["risk"]})
                     pos, day_closed = None, True
                     rm.capped_days += 1
                     break
@@ -128,7 +128,7 @@ def run_trend(bars, cfg=TrendConfig(), risk=RiskConfig(), costs=CostConfig(), tr
             pos["stop"] = max(pos["stop"], trail) if s == 1 else min(pos["stop"], trail)
         marked = rm.equity + open_pnl
         equity[d.index[i]] = marked
-    cols = ["side", "entry_time", "exit_time", "entry", "exit", "pnl", "r"]
+    cols = ["side", "entry_time", "exit_time", "entry", "exit", "pnl", "r", "risk"]
     return pd.DataFrame(trades, columns=cols), pd.Series(equity, dtype=float), rm
 
 
