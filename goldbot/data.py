@@ -1,63 +1,41 @@
-"""Download 1-minute XAUUSD bid candles from Dukascopy and cache 5-minute bars.
+"""Build 5-minute XAUUSD bars from HistData 1-minute zips.
 
-python -m goldbot.data 2021-01-01 2026-12-24
+Download the "ASCII / 1-minute bar" zips for XAUUSD by hand from histdata.com into
+data/raw, then run: python -m goldbot.data
 """
-import lzma
-import struct
-import sys
-import time
-import urllib.error
-import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+import io
+import zipfile
 from pathlib import Path
 
 import pandas as pd
 
-URL = "https://datafeed.dukascopy.com/datafeed/XAUUSD/{y}/{m:02d}/{d:02d}/BID_candles_min_1.bi5"
 RAW = Path("data/raw")
 BARS = Path("data/xauusd_m5.csv.gz")
-RECORD = struct.Struct(">5if")   # seconds, open, close, low, high, volume
-SCALE = 1000.0
 
 
-def decode(raw: bytes, day: pd.Timestamp) -> pd.DataFrame:
-    rows = [(day + pd.Timedelta(seconds=t), o / SCALE, h / SCALE, l / SCALE, c / SCALE, v)
-            for t, o, c, l, h, v in RECORD.iter_unpack(lzma.decompress(raw))] if raw else []
-    df = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close", "volume"]).set_index("time")
-    return df[df.volume > 0]   # zero volume means the market was closed
+def decode(text: bytes) -> pd.DataFrame:
+    df = pd.read_csv(io.BytesIO(text), sep=";", header=None,
+                     names=["time", "open", "high", "low", "close", "volume"])
+    # HistData documents fixed UTC-5, but these XAUUSD files are London clock time minus 5 hours:
+    # the daily 17:00 New York close sits at 17:00 in summer and winter, and moves to 16:00
+    # only in the weeks when London and New York change their clocks on different dates.
+    london = pd.to_datetime(df.pop("time"), format="%Y%m%d %H%M%S") + pd.Timedelta(hours=5)
+    df.index = pd.DatetimeIndex(london).tz_localize("Europe/London", ambiguous="NaT", nonexistent="NaT").tz_convert("UTC")
+    df = df[df.index.notna()]   # clock-change hour, always a closed Sunday
+    return df[["open", "high", "low", "close"]]
 
 
-def fetch(day: pd.Timestamp) -> bytes:
-    path = RAW / f"{day:%Y-%m-%d}.bi5"
-    if path.exists():
-        return path.read_bytes()
-    url = URL.format(y=day.year, m=day.month - 1, d=day.day)   # their months start at 0
-    for attempt in range(5):
-        try:
-            with urllib.request.urlopen(url, timeout=30) as r:
-                raw = r.read()
-            break
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                raw = b""
-                break
-            if e.code == 403 or attempt == 4:
-                raise
-        except (urllib.error.URLError, TimeoutError):
-            if attempt == 4:
-                raise
-        time.sleep(2 ** attempt)
-    path.write_bytes(raw)
-    return raw
+def to_m5(m1: pd.DataFrame) -> pd.DataFrame:
+    m1 = m1[~m1.index.duplicated()].sort_index()
+    return m1.resample("5min").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
 
 
-def main(start: str, end: str) -> None:
-    RAW.mkdir(parents=True, exist_ok=True)
-    days = [d for d in pd.date_range(start, end, tz="UTC") if d.weekday() != 5]
-    with ThreadPoolExecutor(4) as pool:
-        frames = [decode(raw, d) for d, raw in zip(days, pool.map(fetch, days))]
-    m1 = pd.concat([f for f in frames if len(f)])
-    m5 = m1.resample("5min").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+def main() -> None:
+    frames = []
+    for path in sorted(RAW.glob("*.zip")):
+        with zipfile.ZipFile(path) as z:
+            frames += [decode(z.read(n)) for n in z.namelist() if n.endswith(".csv")]
+    m5 = to_m5(pd.concat(frames))
     m5.to_csv(BARS)
     print(f"{len(m5)} bars, {m5.index[0]} to {m5.index[-1]}, price {m5.low.min()} to {m5.high.max()}")
 
@@ -69,4 +47,4 @@ def load(path=BARS) -> pd.DataFrame:
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main()

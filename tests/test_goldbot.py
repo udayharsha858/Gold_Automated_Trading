@@ -1,4 +1,3 @@
-import lzma
 from dataclasses import replace
 
 import numpy as np
@@ -7,7 +6,7 @@ import pytest
 
 from goldbot.backtest import run, simulate_day, summary
 from goldbot.config import CostConfig, RiskConfig, StrategyConfig
-from goldbot.data import RECORD, decode
+from goldbot.data import decode
 from goldbot.risk import RiskManager
 from goldbot.strategy import Order, daily_trend, plan_day
 
@@ -125,8 +124,8 @@ def test_costs_reduce_result():
     assert paid["avg_r"] < free["avg_r"]
 
 
-def test_decode():
-    raw = lzma.compress(RECORD.pack(60, 2000000, 2001000, 1999000, 2002000, 1.5)
-                        + RECORD.pack(120, 1, 1, 1, 1, 0.0), format=lzma.FORMAT_ALONE)
-    df = decode(raw, pd.Timestamp("2024-01-10", tz="UTC"))
-    assert df.iloc[0, :4].tolist() == [2000, 2002, 1999, 2001] and len(df) == 1
+def test_decode_reads_london_minus_five_in_summer_and_winter():
+    df = decode(b"20240710 083000;2000;2002;1999;2001;0\n20240110 083000;2000;2002;1999;2001;0\n")
+    assert df.index[0] == pd.Timestamp("2024-07-10 12:30", tz="UTC")
+    assert df.index[1] == pd.Timestamp("2024-01-10 13:30", tz="UTC")
+    assert df.iloc[0].tolist() == [2000, 2002, 1999, 2001]
