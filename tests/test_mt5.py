@@ -19,18 +19,20 @@ pytestmark = pytest.mark.skipif(not shutil.which("g++"), reason="needs g++")
 
 
 BOTS = {"1D": "GoldTrendDemo", "4h": "GoldTrendDemo4h"}
+SCALP = "GoldScalpDemo"
 
 
 def build(folder: Path, timeframe="1D", **inputs) -> Path:
-    src = (ROOT / f"mt5/{BOTS[timeframe]}.mq5").read_text()
+    src = (ROOT / f"mt5/{BOTS.get(timeframe, timeframe)}.mq5").read_text()
     for name, value in inputs.items():
         src, n = re.subn(rf"(\b{name}\s*=\s*)[^;]+;", rf"\g<1>{value};", src, count=1)
         assert n == 1
-    src = re.sub(r"^input |^#property.*$", "", src, flags=re.M).replace("MqlRates d[];", "std::vector<MqlRates> d;")
-    protos = re.findall(r"^((?:void|bool|int|double|ulong) \w+\([^)]*\))\s*\{", src, flags=re.M)
+    src = re.sub(r"^input |^#property.*$", "", src, flags=re.M)
+    src = re.sub(r"MqlRates (\w)\[\];", r"std::vector<MqlRates> \1;", src)
+    protos = re.findall(r"^((?:void|bool|int|double|ulong|string|datetime) \w+\([^)]*\))\s*\{", src, flags=re.M)
     (folder / "bot.inc").write_text(";\n".join(protos) + ";\n" + src)
     exe = folder / "sim"
-    subprocess.run(["g++", "-std=c++17", "-O1", "-I", folder, "-I", SIM, SIM / "sim.cpp", "-o", exe], check=True)
+    subprocess.run(["g++", "-std=c++17", "-O1", *(["-DSCALP"] if timeframe == SCALP else []), "-I", folder, "-I", SIM, SIM / "sim.cpp", "-o", exe], check=True)
     return exe
 
 

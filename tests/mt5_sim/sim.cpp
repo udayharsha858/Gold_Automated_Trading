@@ -1,5 +1,6 @@
 // Runs an mt5/*.mq5 bot against a small simulated MT5, so its trades can be compared with
 // goldbot/trend.py. It checks the logic only; it is not a substitute for compiling in MetaEditor.
+// With -DSCALP the bars are 1-minute bars, every timeframe is built from them, and signal_bars.csv is not read.
 // Usage: sim bars.csv signal_bars.csv spread demo(0|1) tester(0|1) balance first_trade_time [auto_off]
 #include <algorithm>
 #include <cmath>
@@ -32,7 +33,8 @@ const int _Digits = 3;
 const double _Point = 0.001;
 const double OZ = 100;      // ounces in one lot
 
-enum { PERIOD_D1, PERIOD_H4, DEAL_PROFIT, DEAL_SWAP, DEAL_COMMISSION, MQL_TESTER, MQL_TRADE_ALLOWED, TERMINAL_TRADE_ALLOWED, ACCOUNT_TRADE_MODE, ACCOUNT_LOGIN,
+enum ENUM_TIMEFRAMES { PERIOD_D1, PERIOD_H4, PERIOD_M5, PERIOD_M15, PERIOD_M30, PERIOD_H1 };
+enum { ACCOUNT_COMPANY = 1000, ACCOUNT_SERVER, DEAL_PROFIT, DEAL_SWAP, DEAL_COMMISSION, MQL_TESTER, MQL_TRADE_ALLOWED, TERMINAL_TRADE_ALLOWED, ACCOUNT_TRADE_MODE, ACCOUNT_LOGIN,
        ACCOUNT_BALANCE, ACCOUNT_EQUITY, POSITION_TP, POSITION_VOLUME, POSITION_SWAP, ACCOUNT_MARGIN_FREE, SYMBOL_ASK, SYMBOL_BID, SYMBOL_TRADE_STOPS_LEVEL, SYMBOL_VOLUME_STEP,
        SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_TRADE_TICK_SIZE, POSITION_TYPE, POSITION_PRICE_OPEN, POSITION_SL,
        POSITION_TIME, POSITION_SYMBOL, POSITION_MAGIC, ORDER_SYMBOL, ORDER_MAGIC, ORDER_TYPE, ORDER_PRICE_OPEN, ORDER_SL,
@@ -89,6 +91,24 @@ datetime iTime(const string &, int period, int i) {
 }
 double iClose(const string &, int, int i) { return today - i >= 0 ? days[today - i].close : 0; }
 int iBarShift(const string &, int, datetime t) { int i = today; while (i > 0 && days[i].time > t) i--; return today - i; }
+#ifdef SCALP
+ENUM_TIMEFRAMES _Period = PERIOD_M5;
+string company = "Test";
+string AccountInfoString(int) { return company; }
+int PeriodSeconds(ENUM_TIMEFRAMES p) { return p == PERIOD_D1 ? 86400 : p == PERIOD_H4 ? 14400 : p == PERIOD_H1 ? 3600 : p == PERIOD_M30 ? 1800 : p == PERIOD_M15 ? 900 : 300; }
+std::map<int, std::vector<MqlRates>> built;
+void grow(const MqlRates &b) {
+    for (auto p : {PERIOD_D1, PERIOD_H1, PERIOD_M30, PERIOD_M15, PERIOD_M5}) {
+        auto &v = built[p]; long t = b.time / PeriodSeconds(p) * PeriodSeconds(p);
+        if (v.empty() || v.back().time != t) v.push_back({t, b.open, b.open, b.open, b.open});
+        auto &x = v.back(); x.high = std::max(x.high, b.high); x.low = std::min(x.low, b.low); x.close = b.close;
+    }
+}
+int CopyRates(const string &, ENUM_TIMEFRAMES p, int, int count, std::vector<MqlRates> &out) {   // oldest first, as in MT5
+    auto &v = built[p]; int n = std::min<int>(count, v.size());
+    out.assign(v.end() - n, v.end()); return n;
+}
+#endif
 void ArraySetAsSeries(std::vector<MqlRates> &, bool) {}
 int CopyRates(const string &, int, int from, int count, std::vector<MqlRates> &out) {
     out.clear();
@@ -178,6 +198,10 @@ int main(int c, char **v) {
     double spread = atof(v[3]); demoAccount = atoi(v[4]); testerMode = atoi(v[5]); balance = atof(v[6]); long first = atol(v[7]);
     string line; char x;
     while (getline(fd, line)) { MqlRates r; std::stringstream(line) >> r.time >> x >> r.open >> x >> r.high >> x >> r.low >> x >> r.close; days.push_back(r); }
+#ifdef SCALP
+    if (getenv("M15")) _Period = PERIOD_M15;
+    if (getenv("COMPANY")) company = getenv("COMPANY");
+#endif
     int code = OnInit();
     if (code) return code;
     if (c > 8 && g_auto) return 4;       // outside the tester, auto must start OFF
@@ -186,13 +210,24 @@ int main(int c, char **v) {
         MqlRates b; std::stringstream(line) >> b.time >> x >> b.open >> x >> b.high >> x >> b.low >> x >> b.close;
         while (today + 1 < (int)days.size() && days[today + 1].time <= b.time) today++;
         nowT = b.time;
+#ifdef SCALP
+        grow({b.time, b.open, b.open, b.open, b.open});
+#endif
+#ifdef SCALP
+        if (b.time < first) { grow(b); continue; }
+#endif
         if (b.time < first) continue;
         // A new day: the broker processes the opening price before the bot can react.
         tick(b.open, spread, true); why(seen); OnTick(); why(seen);
         bool up = b.high - b.open < b.open - b.low;
         double path[3] = {up ? b.high : b.low, up ? b.low : b.high, b.close};
         for (double p : path) { tick(p, spread, false); why(seen); }
-        OnTick(); why(seen);
+#ifdef SCALP
+        grow(b);
+#else
+        OnTick();
+#endif
+        why(seen);
     }
     for (auto &d : deals) printf("%ld,%ld,%d,%.4f,%.2f,%.4f\n", d.time, d.entry, d.side, d.price, d.lots, d.profit);
     return 0;

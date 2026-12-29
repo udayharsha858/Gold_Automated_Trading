@@ -24,3 +24,22 @@ Python in 141 of 141 cases (1D) and 819 of 819 (4h). Neither has been compiled i
 - **Safety stop:** no new trades after a 10% fall from the peak balance. `InpResetSafety` restarts it. The 4h rules came close in the
   backtest, with a 9.7% fall by December 2019.
 - **Passwords:** log in inside MT5 only. None belong in this repository.
+
+# GoldScalpDemo.mq5 (5m and 15m scalping)
+
+Same rules as `tradingview/gold_scalp_mtf.pine` and `strong_break` with the `wide` exit in `goldbot/confluence.py`; change all three
+together. **Demo only, no edge proven:** at BrightFunded costs and 0.25% risk the backtest is -2.9% on 5m and -16.2% on 15m over
+2009-2026 (`docs/confluence_test_results.md`).
+
+- **Chart:** gold, 5m or 15m. The bot reads 30m, 1h and daily history by itself.
+- **Trades:** at most one in 03:00-06:00 and one in 08:00-12:00 New York time. Closed at 16:30 New York.
+- **Hold time:** the target is placed only after 60 seconds (`InpHoldSeconds`). The stop loss is at the broker from the start, so a
+  stop-out can still happen sooner.
+- **Prop accounts:** a real account is refused. If the broker or server name contains "bright", the bot shows signals and never trades.
+- **AUTO button:** starts OFF. OFF still manages an open trade.
+- **Limits:** risk 0.25% a trade, day closed at +3%, no new trade once it could take the day past -3% or the account past -6%.
+- **Broker clock:** the chart text says what the time in New York should be. If it is wrong, change `InpServerAhead` (hours the
+  broker's clock is ahead of New York, usually 7).
+
+Tested in the simulated MT5 (`tests/test_mt5_scalp.py`). On real 2009-2026 prices without costs, 1,784 of Python's 1,803 trades on 5m and
+1,756 of 1,762 on 15m open in the same minute, side and price; the rest are around gaps in the price data. Not compiled in MetaEditor yet.
