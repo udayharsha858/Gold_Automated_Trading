@@ -17,6 +17,7 @@ python -m goldbot.scalping   # 18 scalping tests, see docs/scalping_test_results
 python -m goldbot.profit_cap # the 3% daily cap, see docs/daily_profit_cap.md
 python -m goldbot.points     # stop 10 / target 15 scalping rules, see docs/points_test_results.md
 python -m goldbot.movement   # hold only while the move continues, see docs/movement_test_results.md
+python -m goldbot.luxstyle   # ideas from LuxAlgo public material, see docs/luxalgo_test_results.md
 python -m goldbot.trend     # trend following against the breakout draft
 ```
 
