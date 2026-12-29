@@ -59,3 +59,15 @@ def test_record_file(minutes_file, tmp_path):
     assert len(ends) - 1 <= len(x) <= len(ends) and len(x) > 10
     assert np.allclose(x["Result with costs"], ends.pnl[:len(x)], atol=0.01) and (x.Side == ends.side[:len(x)].map({1: "BUY", -1: "SELL"})).all()
     assert x["Why it closed"].notna().all() and x["Why it closed"].nunique() > 1
+
+
+def test_one_trade_for_each_signal(tmp_path):
+    """A spike that fills the order and hits the stop within one minute must not lead to a second trade."""
+    x = pd.DataFrame({k: M[k] for k in ("t", "open", "high", "low", "close")})
+    x.loc[7::600, "low"] -= 30
+    x.loc[307::600, "high"] += 30
+    x.to_csv(tmp_path / "spikes.csv", header=False, index=False)
+    deals = run(build(tmp_path, SCALP[2], **OPEN, InpUseDi="false"), tmp_path / "spikes.csv", M15="1")[1]
+    opened, closed = (deals[deals.exit == k].time.to_numpy() for k in (0, 1))
+    assert (opened[:len(closed)] == closed).sum() > 5                                # the case happens
+    assert np.diff(opened // 900).min() >= 1                                         # and never gives two trades from one 15m candle

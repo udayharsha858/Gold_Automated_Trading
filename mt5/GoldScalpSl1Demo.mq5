@@ -51,6 +51,7 @@ string   g_timeName;
 string   g_spreadName;
 string   g_sideName;                     // side of the waiting signal, 0 for none
 string   g_noteName;
+string   g_sentName;                     // 1 once the order of the waiting signal was sent
 ulong    g_lastExit = 0;
 double   g_lastEquity = 0;
 string   g_status = "";
@@ -125,6 +126,7 @@ int OnInit()
    g_spreadName = g_baseName + "_spread";
    g_sideName = g_baseName + "_side";
    g_noteName = g_baseName + "_trend";
+   g_sentName = g_baseName + "_sent";
    if(InpResetSafety || !GlobalVariableCheck(g_baseName))
       GlobalVariableSet(g_baseName, AccountInfoDouble(ACCOUNT_BALANCE));
    if(!g_tester)
@@ -274,6 +276,8 @@ void Watch(const datetime now)
    MqlRates d[];
    int n = CopyRates(_Symbol, PERIOD_M1, 0, (int)MathMin((now - look) / 60 + 2, 10000), d);
    string why = (side == 0) ? "old order cancelled" : "";
+   if(order == 0 && GlobalVariableGet(g_sentName) == 1)
+      why = "Order filled or removed, waiting for the next signal";      // never send a second order for the same signal
    for(int i = 0; i < n && why == ""; i++)
      {
       if(d[i].time < signal)
@@ -302,6 +306,8 @@ void Watch(const datetime now)
       g_nextSync = now + 5;
       return;                                          // look at everything again
      }
+   if(order != 0 && against)
+      GlobalVariableSet(g_sentName, 0);                // taken away by the bot itself, it may come back
    g_lastLook = now;
    if(why != "")
      {
@@ -530,6 +536,7 @@ void Enter(const int side, const ChartState &c, const string trend)
    g_support = c.support;
    g_supportEnd = c.ended;
    g_lastLook = 0;
+   GlobalVariableSet(g_sentName, 0);
    if(g_auto)
       GlobalVariableSet(g_sideName, side);
    if(InpUseDi && c.support == -side)
@@ -548,6 +555,7 @@ void Place(const int side)
   {
    int waiting = Waiting();
    GlobalVariableSet(g_sideName, 0);
+   GlobalVariableSet(g_sentName, 0);
    double from = GlobalVariableGet(g_fromName), size = GlobalVariableGet(g_sizeName), kind = GlobalVariableGet(g_noteName);
    string trend = (kind > 0) ? "with" : (kind < 0) ? "against" : "unclear";
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
@@ -596,7 +604,10 @@ void Place(const int side)
    else
       ok = (side > 0) ? g_trade.BuyLimit(lots, price, _Symbol, stop, 0, ORDER_TIME_GTC, 0, note) : g_trade.SellLimit(lots, price, _Symbol, stop, 0, ORDER_TIME_GTC, 0, note);
    if(ok && waiting != 0)
+     {
       GlobalVariableSet(g_sideName, side);
+      GlobalVariableSet(g_sentName, 1);
+     }
    if(ok)
       g_status = "AUTO: " + plan + StringFormat(", %.2f lots", lots);
    else
