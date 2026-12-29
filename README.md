@@ -13,6 +13,7 @@ python -m pytest -q
 python -m goldbot.data      # after putting HistData XAUUSD 1-minute zips in data/raw
 python -m goldbot.report
 python -m goldbot.timeframes # the trend rules on 5m to 1D bars
+python -m goldbot.scalping   # 18 scalping tests, see docs/scalping_test_results.md
 python -m goldbot.trend     # trend following against the breakout draft
 ```
 
