@@ -5,7 +5,7 @@ Run: `python -m goldbot.confluence results.csv`. PF is profit factor (above 1 ma
 
 - Every entry loses over 2009-2026 at BrightFunded's costs. The best, `strong_break` with the wide stop on 5m, is about break-even (PF 0.99, -2.9%).
 - The contrarian entry (our version of the reversal-zone signal Uday's chart uses) is among the worst, even with the 30m and 1h trend: PF 0.68 on 5m.
-- Before costs the entries are near PF 1.0 to 1.16: small stops and many trades hand that to the spread. Wider stops and fewer trades lose less.
+- Before costs the entries are around PF 0.86 to 1.18: small stops and many trades hand that to the spread. Wider stops and fewer trades lose less.
 - 2024-2026 was better for almost everything, random entries with wide stops included, so it says more about those years than about the rules.
 - 60-second rule: with the chosen rule 0.1% of 5m and 0.2% of 15m trades were stopped out inside the first minute; no target or rule exit came sooner.
 - One bug was fixed after the first run: the `lux` exit closed when the trail was already against the trade, not when it turned, as the plan says. It changed only `lux` rows, which still lose.
@@ -29,7 +29,7 @@ One-year $50,000 accounts, one opened each month from 2009, 196 in all (`python 
 | `strong_break` | 15m | 0.50% | 18% | -2.0% | -15.7% | +9.0% | 2% |
 
 The script against Python on the same 5-minute prices, in PineTS: 5m from June 2026 47 of 47 trades with the same entry and exit; 15m from September 2025
-112 of 112 entries, 111 exits (the other is a price gap). In the script a target can fill from the second candle on, in Python after 60 seconds.
+112 of 112 entries, 111 exits (the other is a price gap). TradingView's own editor shows no errors in the script (checked 29 December 2026, not added to a chart). In the script a target can fill from the second candle on, in Python after 60 seconds.
 
 ## 2009-2018
 
