@@ -29,14 +29,21 @@ By default the dashboard has four items: what to do now, entry, stop loss, and t
 failed our tests (30 minutes and below) say CAUTION instead of a buy or sell instruction. Point at a BUY, SELL or EXIT mark to
 see its price, result and close reason.
 
-Script settings, under Display: marks, number of past trades, prices on marks, opacity, lines, current prices, close reasons, and
-the dashboard's details, position, size and background. They do not change the trades.
+The script's settings have three sections:
+
+- **DASHBOARD:** a switch for each item, plus position, items in a row, text size, background opacity and colors. Extra items are
+  off by default: last trade prices, exit rule, stop moves, trend, open trade profit, today's profit, risk and lot size, our test
+  result, and instructions in words. Caution on charts that failed our tests always shows while the dashboard is on.
+- **CHART MARKS AND LINES:** marks, past trades, prices, close reasons, opacity, lines and current prices.
+- **TRADING RULES:** the only section that changes the trades.
+
+Profit and today's result are the script's own test trades, updated when a candle closes, not your broker account.
 
 TradingView adds its own arrows and size numbers, and a script cannot turn those off. In the script's settings, Style tab, untick
 "Trades on chart", or only "Quantity".
 
 A strategy runs only when a candle closes, so a trade filled inside a candle shows there after that candle closes. An order already
-placed at the broker fills by itself. `gold_trend_auto.pine` also closes the day at +3%; that price is in the full details.
+placed at the broker fills by itself. `gold_trend_auto.pine` also closes the day at +3%; the "Exit rule" item shows that price.
 
 ## If the drawings do not move with the candles
 

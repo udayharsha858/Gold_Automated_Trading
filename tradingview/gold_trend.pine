@@ -8,31 +8,55 @@ strategy("Gold trend (daily)", overlay = true, initial_capital = 1000000, margin
      commission_type = strategy.commission.cash_per_contract, commission_value = 0.25, max_labels_count = 500, max_lines_count = 500,
      fill_orders_on_standard_ohlc = true)
 
-channelDays = input.int(20, "Entry: N-day high/low", minval = 2, display = display.none)
-atrDays     = input.int(20, "ATR days", minval = 2, display = display.none)
-atrMult     = input.float(3.0, "Stop distance (ATR)", minval = 0.5, step = 0.5, display = display.none)
-emaDays     = input.int(50, "Trend EMA days", minval = 2, display = display.none)
-momDays     = input.int(20, "Trend momentum days", minval = 1, display = display.none)
-allowShort  = input.bool(true, "Allow sell trades", display = display.none)
-riskPct     = input.float(0.5, "Risk per trade (% of equity)", minval = 0.05, maxval = 5, step = 0.05, display = display.none)
-startTime   = input.time(timestamp("01 Aug 2009 00:00 +0000"), "Take trades from", display = display.none)
+// Settings, in the order they are shown. Only the last section changes the trades.
+DASH = "DASHBOARD: choose what you see"
+showPanel   = input.bool(true, "Show the dashboard", group = DASH, display = display.none)
+dNow        = input.bool(true, "What to do now", group = DASH, tooltip = "The caution on charts that failed our tests always shows.", display = display.none)
+dEntry      = input.bool(true, "Entry price", group = DASH, display = display.none)
+dStop       = input.bool(true, "Stop loss", group = DASH, display = display.none)
+dLast       = input.bool(true, "Last trade: profit or loss", group = DASH, display = display.none)
+dWhy        = input.bool(true, "Last trade: why it closed", group = DASH, display = display.none)
+dPrices     = input.bool(false, "Last trade: prices and time", group = DASH, display = display.none)
+dExit       = input.bool(false, "Exit rule", group = DASH, display = display.none)
+dMoved      = input.bool(false, "When the stop last moved", group = DASH, display = display.none)
+dTrend      = input.bool(false, "Trend", group = DASH, display = display.none)
+dOpen       = input.bool(false, "Open trade profit", group = DASH, display = display.none)
+dDay        = input.bool(false, "Today's profit", group = DASH, display = display.none)
+dRisk       = input.bool(false, "Risk and lot size", group = DASH, display = display.none)
+account     = input.float(100000, "Your account size for the lot size ($)", minval = 1, group = DASH, tooltip = "Only used to show a lot size. 1 lot = 100 ounces. It does not change the trades.", display = display.none)
+dTest       = input.bool(false, "Our test result for this chart", group = DASH, display = display.none)
+dHelp       = input.bool(false, "Instructions in words", group = DASH, display = display.none)
+panelPlace  = input.string("Bottom center", "Position", options = ["Bottom center", "Bottom right", "Bottom left", "Middle right", "Middle left", "Top center", "Top right", "Top left"], group = DASH, display = display.none)
+perRow      = input.int(4, "Items in a row", minval = 1, maxval = 14, group = DASH, display = display.none)
+panelSize   = input.string("Small", "Text size", options = ["Tiny", "Small", "Normal", "Large"], group = DASH, display = display.none)
+panelSolid  = input.int(60, "Background opacity (%)", minval = 0, maxval = 100, step = 5, group = DASH, display = display.none)
+themeColors = input.bool(true, "Text and background follow the chart theme", group = DASH, tooltip = "Untick to use the two colors below.", display = display.none)
+textColor   = input.color(color.white, "Text color", group = DASH, display = display.none)
+backColor   = input.color(#1e3a5f, "Background color", group = DASH, display = display.none)
+buyColor    = input.color(color.green, "Buy color", group = DASH, display = display.none)
+sellColor   = input.color(color.red, "Sell color", group = DASH, display = display.none)
+warnColor   = input.color(color.orange, "Caution color", group = DASH, display = display.none)
 
-// Display only: none of these change the trades
-LOOK = "Display"
+LOOK = "CHART MARKS AND LINES"
 showMarks   = input.bool(true, "BUY, SELL and EXIT marks", group = LOOK, display = display.none)
 pastTrades  = input.int(10, "Past trades to draw", minval = 0, maxval = 150, group = LOOK, display = display.none)
 markPrices  = input.bool(false, "Prices and results on the marks", group = LOOK, tooltip = "Off: point at a mark to see them.", display = display.none)
+markWhy     = input.bool(false, "Close reason on the marks", group = LOOK, display = display.none)
 strength    = input.int(35, "Marks and lines opacity (%)", minval = 5, maxval = 100, step = 5, group = LOOK, display = display.none)
 showLines   = input.bool(true, "Trend, stop and trade lines", group = LOOK, display = display.none)
 showNow     = input.bool(true, "Current entry and stop prices", group = LOOK, display = display.none)
-reasonsIn   = input.string("Dashboard", "Why a trade closed", options = ["Dashboard", "Dashboard and marks", "Off"], group = LOOK, display = display.none)
-showPanel   = input.bool(true, "Dashboard", group = LOOK, display = display.none)
-fullPanel   = input.bool(false, "Dashboard: full details", group = LOOK, display = display.none)
-panelPlace  = input.string("Bottom center", "Dashboard position", options = ["Bottom center", "Bottom right", "Bottom left", "Top center", "Top right", "Top left"], group = LOOK, display = display.none)
-panelSize   = input.string("Small", "Dashboard text size", options = ["Tiny", "Small", "Normal", "Large"], group = LOOK, display = display.none)
-panelSolid  = input.int(60, "Dashboard background opacity (%)", minval = 0, maxval = 100, step = 5, group = LOOK, display = display.none)
 faint = 100 - strength
 inkFaint = math.max(0, 100 - strength * 2)     // words stay easier to read than shapes
+
+RULES = "TRADING RULES: these change the trades"
+channelDays = input.int(20, "Entry: N-day high/low", minval = 2, group = RULES, display = display.none)
+atrDays     = input.int(20, "ATR days", minval = 2, group = RULES, display = display.none)
+atrMult     = input.float(3.0, "Stop distance (ATR)", minval = 0.5, step = 0.5, group = RULES, display = display.none)
+emaDays     = input.int(50, "Trend EMA days", minval = 2, group = RULES, display = display.none)
+momDays     = input.int(20, "Trend momentum days", minval = 1, group = RULES, display = display.none)
+allowShort  = input.bool(true, "Allow sell trades", group = RULES, display = display.none)
+riskPct     = input.float(0.5, "Risk per trade (% of equity)", minval = 0.05, maxval = 5, step = 0.05, group = RULES, display = display.none)
+startTime   = input.time(timestamp("01 Aug 2009 00:00 +0000"), "Take trades from", group = RULES, display = display.none)
 
 goldChart = str.contains(str.upper(syminfo.ticker), "XAU") or str.contains(str.upper(syminfo.ticker), "GOLD") or str.contains(str.upper(syminfo.ticker), "GC")
 chartOk = timeframe.in_seconds() <= 86400
@@ -162,7 +186,7 @@ if strategy.closedtrades > closedBefore
             if showLines
                 array.push(paths, line.new(x1, y1, x2, y2, xloc = xloc.bar_time, color = color.new(profit > 0 ? color.green : color.red, faint), style = line.style_dotted, width = 1, force_overlay = true))
             if showMarks
-                mark(x2, "EXIT" + (markPrices ? " " + price(y2) + "\n" + result : "") + (reasonsIn == "Dashboard and marks" ? "\n" + lastWhy : ""), "EXIT " + price(y2) + "\nResult " + result + (reasonsIn == "Off" ? "" : "\nWhy: " + lastWhy), not isBuy, color.gray)
+                mark(x2, "EXIT" + (markPrices ? " " + price(y2) + "\n" + result : "") + (markWhy ? "\n" + lastWhy : ""), "EXIT " + price(y2) + "\nResult " + result + "\nWhy: " + lastWhy, not isBuy, color.gray)
         drawnEntry := x1
 if strategy.opentrades > 0
     openedAt = strategy.opentrades.entry_time(0)
@@ -180,17 +204,6 @@ lastRun = barstate.islast or barstate.islastconfirmedhistory
 ago(int t) =>
     hours = math.round((time_close - t) / 3600000)
     hours < 1 ? "just now" : hours < 48 ? str.tostring(hours) + " hours ago" : str.tostring(math.round(hours / 24)) + " days ago"
-lastTradeText() =>
-    n = strategy.closedtrades - 1
-    string summary = "None yet"
-    if n >= 0
-        side = strategy.closedtrades.size(n) > 0 ? "BUY " : "SELL "
-        won = strategy.closedtrades.profit(n) > 0
-        why = reasonsIn == "Off" ? "" : lastWhy
-        summary := fullPanel ? side + price(strategy.closedtrades.entry_price(n)) + "\nEXIT " + price(strategy.closedtrades.exit_price(n)) + (won ? "\nProfit, " : "\nLoss, ") + ago(strategy.closedtrades.exit_time(n)) + (why == "" ? "" : "\nWhy: " + why) : side + (won ? "profit" : "loss") + (why == "" ? "" : ", " + why)
-    summary
-
-info = not chartOk ? "No trades here:\nuse 1D or lower" : "Daily signals\nTrend: " + (trendShown == 1 ? "UP" : trendShown == -1 ? "DOWN" : "UNCLEAR") + (goldChart ? "" : "\nMade for gold charts")
 
 // What to do now, for trading by hand
 isUp = pos != 0 ? pos > 0 : trendShown == 1
@@ -200,12 +213,21 @@ nowEntry = pos != 0 ? strategy.position_avg_price : entryLevel
 nowStop = stopLevel
 signal = pos != 0 ? "HOLD " + word : waiting ? word + " STOP order" : "WAIT"
 caution = not chartOk or not goldChart
-action = caution ? (chartOk ? "MADE FOR GOLD" : "USE 1D OR LOWER") + (fullPanel ? "\n" + signal : "") : signal
-actionColor = caution ? color.orange : pos == 0 and not waiting ? color.gray : isUp ? color.green : color.red
-stopNote = pos == 0 ? "" : na(stopMovedAt) ? "\nnot moved yet" : "\nmoved " + ago(stopMovedAt)
+action = caution ? (chartOk ? "MADE FOR GOLD" : "USE 1D OR LOWER") : signal
+actionColor = caution ? warnColor : pos == 0 and not waiting ? color.gray : isUp ? buyColor : sellColor
 advice = (caution ? "Made for gold charts, 1D or lower.\n" : "") + (pos != 0 ? word + " trade is open. Keep the stop loss at " + price(nowStop) + ".\nCheck again when the day closes (5 pm New York): if this price changed, move your stop loss to it." :
      waiting ? "Put a " + word + " STOP order at " + price(nowEntry) + " with stop loss " + price(nowStop) + ".\nWhen the day closes (5 pm New York), change it to the new prices shown here." :
      "No clear trend. Cancel any waiting order and check again when the day closes (5 pm New York).")
+
+// Today's profit, for the dashboard only. Days end at 17:00 New York.
+dayOf(int t) => dayofmonth(t + 7 * 3600000, "America/New_York")
+lastOfDay = dayOf(time_close) != dayOf(time)
+var float dayStart = na
+if na(dayStart) or lastOfDay
+    dayStart := strategy.equity
+else if dayOf(time) != dayOf(nz(time[1], time)) and not lastOfDay[1]
+    dayStart := strategy.equity[1]    // the day before closed early
+todayStart = lastOfDay ? nz(dayStart[1], dayStart) : dayStart
 
 // Current prices to use, drawn at the right edge
 var line entryLine = na
@@ -227,25 +249,54 @@ if lastRun and showNow
         stopLine := edge(nowStop, caution ? color.gray : color.red)
         stopTag := tag(nowStop, "Stop loss ", caution ? color.gray : color.red)
 
-// Dashboard, in the chart's own colors so it suits dark and light themes
-INK = chart.fg_color
-QUIET = color.new(chart.fg_color, 40)
-place = panelPlace == "Bottom right" ? position.bottom_right : panelPlace == "Bottom left" ? position.bottom_left : panelPlace == "Top center" ? position.top_center : panelPlace == "Top right" ? position.top_right : panelPlace == "Top left" ? position.top_left : position.bottom_center
-words = panelSize == "Tiny" ? size.tiny : panelSize == "Normal" ? size.normal : panelSize == "Large" ? size.large : size.small
-var table panel = table.new(place, 6, 3, bgcolor = color.new(chart.bg_color, 100 - panelSolid), frame_width = 1, frame_color = color.new(color.gray, 70), force_overlay = true)
+// Dashboard. By default in the chart's own colors, so it suits dark and light themes
+INK = themeColors ? chart.fg_color : textColor
+place = panelPlace == "Bottom right" ? position.bottom_right : panelPlace == "Bottom left" ? position.bottom_left : panelPlace == "Middle right" ? position.middle_right : panelPlace == "Middle left" ? position.middle_left : panelPlace == "Top center" ? position.top_center : panelPlace == "Top right" ? position.top_right : panelPlace == "Top left" ? position.top_left : position.bottom_center
+letters = panelSize == "Tiny" ? size.tiny : panelSize == "Normal" ? size.normal : panelSize == "Large" ? size.large : size.small
+var table panel = table.new(place, 14, 30, bgcolor = color.new(themeColors ? chart.bg_color : backColor, 100 - panelSolid), frame_width = 1, frame_color = color.new(color.gray, 70), force_overlay = true)
+var titles = array.new<string>()
+var values = array.new<string>()
+var inks = array.new<color>()
 var bool merged = false
-cell(int c, string title, string value, color ink) =>
-    table.cell(panel, c, 0, title, text_color = QUIET, text_size = size.tiny)
-    table.cell(panel, c, 1, value, text_color = ink, text_size = words)
+add(bool wanted, string title, string value, color ink) =>
+    if wanted
+        array.push(titles, title)
+        array.push(values, value)
+        array.push(inks, ink)
+signed(float x) => (x > 0 ? "+" : "") + str.tostring(x, "0.0") + "%"
+
 if lastRun and showPanel
-    cell(0, "Now", action, actionColor)
-    cell(1, pos != 0 ? word + " entry" : waiting ? word + " stop order" : "Entry", na(nowEntry) ? "-" : price(nowEntry), INK)
-    cell(2, "Stop loss", na(nowStop) ? "-" : price(nowStop) + (fullPanel ? stopNote : ""), INK)
-    cell(3, "Last trade", lastTradeText(), INK)
-    if fullPanel
-        cell(4, "Exit", "No fixed target.\nStop loss moves\nand closes it", INK)
-        cell(5, "Daily trend", info, chartOk and goldChart ? INK : color.orange)
-        table.cell(panel, 0, 2, advice, text_color = INK, text_size = words)
-        if not merged
-            table.merge_cells(panel, 0, 2, 5, 2)
+    array.clear(titles)
+    array.clear(values)
+    array.clear(inks)
+    n = strategy.closedtrades - 1
+    lastWon = n >= 0 and strategy.closedtrades.profit(n) > 0
+    lastText = n < 0 ? "None yet" : (strategy.closedtrades.size(n) > 0 ? "BUY " : "SELL ") + (lastWon ? "profit" : "loss")
+    // Lot size for the user's own account, the same share of it as in the script
+    ounces = pos != 0 ? math.abs(pos) * syminfo.pointvalue / strategy.equity * account : waiting ? math.min(account * riskPct / 100 / (math.abs(nowEntry - nowStop) + 0.5), account * 10 / nowEntry) : na
+    lots = math.floor(ounces + 0.000001) / 100
+    add(dNow or caution, "Now", action, actionColor)
+    add(dEntry, pos != 0 ? word + " entry" : waiting ? word + " stop order" : "Entry", na(nowEntry) ? "-" : price(nowEntry), INK)
+    add(dStop, "Stop loss", na(nowStop) ? "-" : price(nowStop), INK)
+    add(dLast or dWhy, "Last trade", not dLast ? (n < 0 ? "None yet" : lastWhy) : lastText + (dWhy and n >= 0 ? ", " + lastWhy : ""), INK)
+    add(dPrices, "Last trade prices", n < 0 ? "-" : price(strategy.closedtrades.entry_price(n)) + " to " + price(strategy.closedtrades.exit_price(n)) + "\n" + ago(strategy.closedtrades.exit_time(n)), INK)
+    add(dExit, "Exit rule", "stop loss moves with the trend", INK)
+    add(dMoved, "Stop moved", pos == 0 ? "-" : na(stopMovedAt) ? "not yet" : ago(stopMovedAt), INK)
+    add(dTrend, "Trend", trendShown == 1 ? "up" : trendShown == -1 ? "down" : "unclear", INK)
+    add(dOpen, "Open trade", pos == 0 ? "-" : signed(strategy.openprofit / (strategy.equity - strategy.openprofit) * 100), pos == 0 ? INK : strategy.openprofit > 0 ? buyColor : sellColor)
+    add(dDay, "Today", signed((strategy.equity / todayStart - 1) * 100), INK)
+    add(dRisk, "Risk and size", str.tostring(riskPct) + "% = $" + str.tostring(account * riskPct / 100, "#,##0") + (na(lots) ? "" : lots < 0.01 ? "\ntoo small for 0.01 lot" : "\n" + str.tostring(lots, "0.00") + " lot"), INK)
+    add(dTest, "Our test", "small profit, not proven", INK)
+    count = array.size(titles)
+    if count > 0
+        for i = 0 to count - 1
+            c = i % perRow
+            r = 2 * math.floor(i / perRow)
+            table.cell(panel, c, r, array.get(titles, i), text_color = color.new(INK, 40), text_size = size.tiny)
+            table.cell(panel, c, r + 1, array.get(values, i), text_color = array.get(inks, i), text_size = letters)
+    if dHelp
+        bottom = 2 * math.ceil(count / perRow)
+        table.cell(panel, 0, bottom, advice, text_color = INK, text_size = letters)
+        if not merged and math.min(count, perRow) > 1
+            table.merge_cells(panel, 0, bottom, math.min(count, perRow) - 1, bottom)
             merged := true
