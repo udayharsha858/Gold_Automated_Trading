@@ -116,7 +116,7 @@ def simulate(bars: pd.DataFrame, d: pd.DataFrame, timeframe: str, idea: str) -> 
         close_at = t[j] // 86400 * 86400 + flat * 60
         if risk <= 0 or (target - entry) * side <= 0 or t[j] >= close_at:
             continue
-        i, end = j, min(close_at, t[j] + limit)
+        i, end, best = j, min(close_at, t[j] + limit), 0.0     # best: furthest profit before the exit bar
         while True:
             if ((l[i] if side == 1 else h[i]) - stop) * side <= 0:
                 exit_, limit_fill = (min(o[i], stop) if side == 1 else max(o[i], stop)), False
@@ -127,10 +127,11 @@ def simulate(bars: pd.DataFrame, d: pd.DataFrame, timeframe: str, idea: str) -> 
             if i + 1 >= len(t) or t[i + 1] >= end:
                 exit_, limit_fill = c[i], False
                 break
+            best = max(best, (h[i] if side == 1 else l[i]) * side - entry * side)
             i += 1
         free = i + 1
-        rows.append((bars.index[j], bars.index[i], side, entry, exit_, risk, limit_fill))
-    return pd.DataFrame(rows, columns=["entry_time", "exit_time", "side", "entry", "exit", "risk", "limit_fill"])
+        rows.append((bars.index[j], bars.index[i], side, entry, exit_, risk, limit_fill, best))
+    return pd.DataFrame(rows, columns=["entry_time", "exit_time", "side", "entry", "exit", "risk", "limit_fill", "best"])
 
 
 def score(trades: pd.DataFrame, factor: float) -> dict:
@@ -143,6 +144,41 @@ def score(trades: pd.DataFrame, factor: float) -> dict:
     return {"pf": round(result[result > 0].sum() / -result[result < 0].sum(), 2), "avg_r": round(r.mean(), 3),
             "t": round(r.mean() / r.std() * len(r) ** 0.5, 1), "return": round((equity[-1] - 1) * 100, 1),
             "max_dd": round((1 - equity / np.maximum.accumulate(equity)).max() * 100, 1)}
+
+
+def score_days(trades: pd.DataFrame, cap: float, loss: float = 0.02, factor: float = 1) -> dict:
+    """Play the trades day by day: stop for the day after `loss`, and close everything at +`cap` (0 is off)."""
+    day = (trades.entry_time.dt.tz_convert("America/New_York").dt.tz_localize(None) + pd.Timedelta(hours=7)).dt.normalize()
+    equity = peak = 1.0
+    worst, results, capped, days = 0.0, [], 0, 0
+    today, start, done = None, 1.0, False
+    for d, side, entry, exit_, risk, limit_fill, best in zip(day, trades.side, trades.entry, trades.exit, trades.risk,
+                                                             trades.limit_fill, trades.best):
+        if d != today:
+            today, start, done, days = d, equity, False, days + 1
+        if done:
+            continue
+        full = risk + factor * 0.50
+        ounces = equity * min(RISK / full, MAX_LEVERAGE / entry)
+        cost = factor * (0.30 + 0.10 * (1 if limit_fill else 2))
+        move = (exit_ - entry) * side
+        if cap:      # profit per ounce, before costs, that brings the day to the cap; closed at market
+            need = (start * (1 + cap) - equity) / ounces + factor * 0.50
+            reach = max(best, move) if limit_fill else best
+            if need <= reach:
+                move, cost, done = need, factor * 0.50, True
+        gained = (move - cost) * ounces / equity
+        equity *= 1 + gained
+        results.append(gained)
+        peak = max(peak, equity)
+        worst = max(worst, 1 - equity / peak)
+        if cap and equity >= start * (1 + cap) * (1 - 1e-12):
+            done = True
+        capped += done
+        if equity <= start * (1 - loss):
+            done = True
+    r = np.array(results)
+    return {"days": days, "capped": capped, "pf": r[r > 0].sum() / -r[r < 0].sum(), "return": (equity - 1) * 100, "max_dd": worst * 100}
 
 
 def test(name: str) -> list[dict]:

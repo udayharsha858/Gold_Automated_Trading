@@ -60,15 +60,15 @@ CHANGES = [
     ("// starts at 1: today is not finished", "// starts at 1: this bar is not finished", 1),
     ("the best daily close", "the best 4h close   ", 1),
     ("never backwards       |", "never backwards    |", 1),
-    ("// opened today, the first stop stands", "// opened on this bar, the first stop stands", 1),
+    ("// opened today, or no better", "// opened on this bar, or no better", 1),
     ("MathMin(n, 14)", "MathMin(n, 42)", 1),
     ("has Sunday daily bars", "has Sunday bars", 2),
     ("bool TradedToday()", DAY_LOSS, 1),
     ("TradedToday()", "TradedThisBar()", 1),
-    ("   else if(g_side == 0)\n",
+    ("   else if(DayProfitHit())\n",
      "   else if(DayLimitHit())\n     {\n      CancelPending();\n"
      '      g_status = "Daily loss limit reached, no new trades today";\n      Notify(g_status);\n     }\n'
-     "   else if(g_side == 0)\n", 1),
+     "   else if(DayProfitHit())\n", 1),
     ("input double InpMaxGap", "input double InpDailyLoss     = 2.0;    // No new trades today after this loss (% of balance)\ninput double InpMaxGap", 1),
     ("InpMaxDrawdown <= 0 ||", "InpDailyLoss <= 0 || InpMaxDrawdown <= 0 ||", 1),
 ]

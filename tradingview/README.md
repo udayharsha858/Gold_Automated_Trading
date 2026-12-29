@@ -29,6 +29,8 @@ It sits at the bottom of the chart: what to do now, entry price, stop loss, the 
 strategy runs only when a candle closes, so a trade filled inside a candle shows there after that candle closes. An
 order already placed at the broker fills by itself.
 
+`gold_trend_auto.pine` also closes the day at +3%. The dashboard shows that price under EXIT.
+
 ## If the drawings do not move with the candles
 
 Remove the strategy from the chart and add it again. TradingView reads the overlay setting only when a script is

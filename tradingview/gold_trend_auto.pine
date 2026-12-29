@@ -16,6 +16,7 @@ emaDays     = input.int(50, "Trend EMA bars", minval = 2, display = display.none
 momDays     = input.int(20, "Trend momentum bars", minval = 1, display = display.none)
 allowShort  = input.bool(true, "Allow sell trades", display = display.none)
 riskPct     = input.float(0.5, "Risk per trade (% of equity)", minval = 0.05, maxval = 5, step = 0.05, display = display.none)
+dayProfit   = input.float(3.0, "Close the day at this profit (% of equity, 0 = off)", minval = 0, step = 0.5, display = display.none)
 startTime   = input.time(timestamp("01 Aug 2009 00:00 +0000"), "Take trades from", display = display.none)
 
 goldChart = str.contains(str.upper(syminfo.ticker), "XAU") or str.contains(str.upper(syminfo.ticker), "GOLD") or str.contains(str.upper(syminfo.ticker), "GC")
@@ -49,6 +50,22 @@ risk = atrMult * atr
 // Position value is capped at 10 times the account, which matters on small timeframes
 qty = math.min(strategy.equity * riskPct / 100 / (risk + 0.5), strategy.equity * 10 / close) / syminfo.pointvalue
 
+// Daily profit cap. Orders set now work in the next bar, so the day is the one that bar belongs to (days end at 17:00 New York).
+// The day's profit counts from the equity at the end of the day before, open profit included.
+dayOf(int t) => dayofmonth(t + 7 * 3600000, "America/New_York")
+lastOfDay = dayOf(time_close) != dayOf(time)
+var float dayStart = na
+if na(dayStart) or lastOfDay
+    dayStart := strategy.equity
+else if dayOf(time) != dayOf(nz(time[1], time)) and not lastOfDay[1]
+    dayStart := strategy.equity[1]    // the day before closed early
+dayGoal = dayStart * (1 + dayProfit / 100)
+bankedEquity = strategy.equity - strategy.openprofit
+dayDone = dayProfit > 0 and pos == 0 and bankedEquity >= dayGoal * 0.9995
+// Price at which a trade of this size brings the day to its goal, after costs
+goalPrice(float entry, float size) => dayProfit > 0 ? entry + math.sign(size) * ((dayGoal - bankedEquity) / (math.abs(size) * syminfo.pointvalue) + 0.5) : na
+var float goalLevel = na
+
 if strategy.closedtrades > closedBefore and pos == 0
     entryLevel := na
     stopLevel := na
@@ -62,30 +79,35 @@ if pos == 0
     strategy.cancel_all()
     entryLevel := na
     stopLevel := na
-    if ready and trend == 1
+    goalLevel := na
+    if ready and trend == 1 and not dayDone
         entryLevel := topLevel
         stopLevel := topLevel - risk
+        goalLevel := goalPrice(entryLevel, qty)
         strategy.entry("Buy", strategy.long, qty = qty, stop = entryLevel, comment = "BUY", alert_message = "Gold trend: BUY filled")
-        strategy.exit("Buy exit", "Buy", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed by stop")
-    else if ready and trend == -1 and allowShort
+        strategy.exit("Buy exit", "Buy", stop = stopLevel, limit = goalLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed")
+    else if ready and trend == -1 and allowShort and not dayDone
         entryLevel := lowLevel
         stopLevel := lowLevel + risk
+        goalLevel := goalPrice(entryLevel, -qty)
         strategy.entry("Sell", strategy.short, qty = qty, stop = entryLevel, comment = "SELL", alert_message = "Gold trend: SELL filled")
-        strategy.exit("Sell exit", "Sell", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed by stop")
+        strategy.exit("Sell exit", "Sell", stop = stopLevel, limit = goalLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed")
 else if pos > 0
     bestClose := math.max(nz(bestClose, strategy.position_avg_price), dClose)
     newStop = math.max(stopLevel, bestClose - risk)
     if newStop != stopLevel
         stopMovedAt := time_close
     stopLevel := newStop
-    strategy.exit("Buy exit", "Buy", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed by stop")
+    goalLevel := goalPrice(strategy.position_avg_price, pos)
+    strategy.exit("Buy exit", "Buy", stop = stopLevel, limit = goalLevel, comment = "EXIT", alert_message = "Gold trend: BUY closed")
 else
     bestClose := math.min(nz(bestClose, strategy.position_avg_price), dClose)
     newStop = math.min(stopLevel, bestClose + risk)
     if newStop != stopLevel
         stopMovedAt := time_close
     stopLevel := newStop
-    strategy.exit("Sell exit", "Sell", stop = stopLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed by stop")
+    goalLevel := goalPrice(strategy.position_avg_price, pos)
+    strategy.exit("Sell exit", "Sell", stop = stopLevel, limit = goalLevel, comment = "EXIT", alert_message = "Gold trend: SELL closed")
 
 // Drawing. force_overlay keeps everything on the price chart.
 plot(emaShown, "Trend line (EMA)", color = color.new(color.gray, 30), display = display.pane, force_overlay = true)
@@ -142,11 +164,12 @@ word = isUp ? "BUY" : "SELL"
 waiting = pos == 0 and not na(entryLevel)
 nowEntry = pos != 0 ? strategy.position_avg_price : entryLevel
 nowStop = stopLevel
-action = pos != 0 ? "HOLD " + word : waiting ? "PLACE " + word + " STOP" : "WAIT"
+action = pos != 0 ? "HOLD " + word : waiting ? "PLACE " + word + " STOP" : dayDone ? "DONE FOR TODAY" : "WAIT"
 actionColor = pos == 0 and not waiting ? color.gray : isUp ? color.green : color.red
 stopNote = pos == 0 ? "" : na(stopMovedAt) ? "\nnot moved yet" : "\nmoved " + ago(stopMovedAt)
 advice = pos != 0 ? word + " trade is open. Keep the stop loss at " + price(nowStop) + ".\nCheck again when the next " + tfText + " candle closes: if this price changed, move your stop loss to it." :
      waiting ? "Put a " + word + " STOP order at " + price(nowEntry) + " with stop loss " + price(nowStop) + ".\nWhen the next " + tfText + " candle closes, change it to the new prices shown here." :
+     dayDone ? "The day's profit limit of " + str.tostring(dayProfit) + "% is reached. Cancel any waiting order and start again tomorrow." :
      "No clear trend. Cancel any waiting order and check again when the next " + tfText + " candle closes."
 
 // Current prices to use, drawn at the right edge
@@ -183,7 +206,7 @@ if lastRun
     table.cell(panel, 0, 1, action, text_color = color.white, bgcolor = actionColor, text_size = size.large)
     cell(1, na(nowEntry) ? "-" : price(nowEntry), color.aqua)
     cell(2, na(nowStop) ? "-" : price(nowStop) + stopNote, color.white)
-    cell(3, "No fixed target.\nStop loss moves\nand closes it", INK)
+    cell(3, na(goalLevel) ? "Stop loss moves\nand closes it" : "Stop loss, or\n" + price(goalLevel) + "\n(day at +" + str.tostring(dayProfit) + "%)", INK)
     cell(4, lastTradeText(), INK)
     cell(5, info, infoColor)
     table.cell(panel, 0, 2, advice, text_color = color.yellow, text_size = size.normal)

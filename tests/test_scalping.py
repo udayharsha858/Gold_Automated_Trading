@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from goldbot.scalping import IDEAS, prepare, score, signals, simulate
+from goldbot.scalping import IDEAS, prepare, score, score_days, simulate
 from test_goldbot import random_walk
 
 BARS = random_walk(420, seed=11)
@@ -43,3 +43,12 @@ def test_costs_only_make_it_worse():
     t = simulate(BARS, prepare(BARS, "5min"), "5min", "momentum")
     s = [score(t, f)["avg_r"] for f in (0, 1, 2)]
     assert s[0] > s[1] > s[2]
+
+
+def test_daily_cap_limits_the_day():
+    t = simulate(BARS, prepare(BARS, "15min"), "15min", "momentum")
+    off, on = score_days(t, 0, loss=1, factor=0), score_days(t, 0.004, loss=1, factor=0)
+    assert on["capped"] > 5 and off["capped"] == 0
+    assert off["return"] == pytest.approx(score(t, 0)["return"], abs=0.1)    # no rules: same as the plain score
+    one = t.iloc[:1].assign(best=100.0)
+    assert score_days(one, 0.004, factor=0)["return"] == pytest.approx(0.4)

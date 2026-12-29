@@ -24,7 +24,7 @@ long nowT = 0;
 double bid = 0, ask = 0, balance = 0;
 bool demoAccount = true, testerMode = true;
 struct { bool on = false; int side; double level, sl, lots; } ord;
-struct { bool on = false; int side; double entry, sl, lots; long time; } position;
+struct { bool on = false; int side; double entry, sl, tp, lots; long time; } position;
 std::vector<Deal> deals;
 std::map<string, double> globals;
 const string _Symbol = "XAUUSD";
@@ -33,7 +33,7 @@ const double _Point = 0.001;
 const double OZ = 100;      // ounces in one lot
 
 enum { PERIOD_D1, PERIOD_H4, DEAL_PROFIT, DEAL_SWAP, DEAL_COMMISSION, MQL_TESTER, MQL_TRADE_ALLOWED, TERMINAL_TRADE_ALLOWED, ACCOUNT_TRADE_MODE, ACCOUNT_LOGIN,
-       ACCOUNT_BALANCE, ACCOUNT_MARGIN_FREE, SYMBOL_ASK, SYMBOL_BID, SYMBOL_TRADE_STOPS_LEVEL, SYMBOL_VOLUME_STEP,
+       ACCOUNT_BALANCE, ACCOUNT_EQUITY, POSITION_TP, POSITION_VOLUME, POSITION_SWAP, ACCOUNT_MARGIN_FREE, SYMBOL_ASK, SYMBOL_BID, SYMBOL_TRADE_STOPS_LEVEL, SYMBOL_VOLUME_STEP,
        SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_TRADE_TICK_SIZE, POSITION_TYPE, POSITION_PRICE_OPEN, POSITION_SL,
        POSITION_TIME, POSITION_SYMBOL, POSITION_MAGIC, ORDER_SYMBOL, ORDER_MAGIC, ORDER_TYPE, ORDER_PRICE_OPEN, ORDER_SL,
        DEAL_SYMBOL, DEAL_TIME, DEAL_MAGIC, DEAL_ENTRY, OBJ_BUTTON, OBJPROP_XDISTANCE, OBJPROP_YDISTANCE, OBJPROP_XSIZE,
@@ -75,7 +75,10 @@ double GlobalVariableGet(const string &n) { return globals[n]; }
 long MQLInfoInteger(int p) { return p == MQL_TESTER ? testerMode : 1; }
 long TerminalInfoInteger(int) { return 1; }
 long AccountInfoInteger(int p) { return p == ACCOUNT_TRADE_MODE ? (demoAccount ? 0 : 2) : 1; }
-double AccountInfoDouble(int) { return balance; }
+double AccountInfoDouble(int p) {
+    if (p != ACCOUNT_EQUITY || !position.on) return balance;
+    return balance + ((position.side > 0 ? bid : ask) - position.entry) * position.side * position.lots * OZ;
+}
 datetime TimeCurrent() { return nowT; }
 void TimeToStruct(datetime t, MqlDateTime &m) { m.day_of_week = (t / 86400 + 4) % 7; }
 datetime iTime(const string &, int period, int i) {
@@ -104,7 +107,9 @@ ulong PositionGetTicket(int) { return 7; }
 bool PositionSelectByTicket(ulong) { return position.on; }
 string PositionGetString(int) { return _Symbol; }
 long PositionGetInteger(int p) { return p == POSITION_TYPE ? (position.side > 0 ? 0 : 1) : p == POSITION_TIME ? position.time : InpMagic; }
-double PositionGetDouble(int p) { return p == POSITION_SL ? position.sl : position.entry; }
+double PositionGetDouble(int p) {
+    return p == POSITION_SL ? position.sl : p == POSITION_TP ? position.tp : p == POSITION_VOLUME ? position.lots : p == POSITION_SWAP ? 0 : position.entry;
+}
 int OrdersTotal() { return ord.on; }
 ulong OrderGetTicket(int) { return 9; }
 bool OrderSelect(ulong) { return ord.on; }
@@ -120,7 +125,7 @@ long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1
 double HistoryDealGetDouble(ulong t, int p) { return p == DEAL_PROFIT ? deals[t - 1].profit : 0; }
 
 void openAt(int side, double price, double sl, double lots) {
-    position.on = true; position.side = side; position.entry = price; position.sl = sl; position.lots = lots; position.time = nowT;
+    position.on = true; position.side = side; position.entry = price; position.sl = sl; position.tp = 0; position.lots = lots; position.time = nowT;
     deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side});
 }
 void closeAt(double price) {
@@ -139,9 +144,9 @@ struct CTrade {
     bool Sell(double l, const string &, double, double sl, double, const char *) { openAt(-1, bid, sl, l); return true; }
     bool OrderDelete(ulong) { ord.on = false; return true; }
     bool PositionClose(ulong) { closeAt(position.side > 0 ? bid : ask); return true; }
-    bool PositionModify(ulong, double sl, double) {
+    bool PositionModify(ulong, double sl, double tp) {
         if ((sl - position.sl) * position.side < 0) { std::cerr << "stop moved backwards\n"; exit(3); }
-        position.sl = sl; return true;
+        position.sl = sl; position.tp = tp; return true;
     }
 };
 
@@ -156,6 +161,7 @@ void tick(double price, double spread, bool gap) {
     if (position.on) {
         double p = position.side > 0 ? bid : ask;
         if ((p - position.sl) * position.side <= 0) closeAt(gap ? p : position.sl);
+        else if (position.tp > 0 && (p - position.tp) * position.side >= 0) closeAt(gap ? p : position.tp);
     }
 }
 

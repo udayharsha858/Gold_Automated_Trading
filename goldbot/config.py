@@ -25,6 +25,7 @@ class RiskConfig:
     starting_equity: float = 10_000.0
     risk_per_trade: float = 0.005     # 0.5% of equity
     daily_loss_limit: float = 0.02    # no new trades that day beyond this
+    daily_profit_cap: float = 0.0     # 0.03 closes the day at +3%, open profit included; 0 is off
     max_drawdown: float = 0.10        # bot stops completely beyond this
     max_leverage: float = 10.0
 

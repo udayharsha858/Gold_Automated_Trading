@@ -19,6 +19,7 @@ input int    InpMomentumDays  = 20;     // Trend momentum bars
 input bool   InpAllowShort    = true;   // Allow sell trades
 input double InpRiskPercent   = 0.5;    // Risk per trade (% of balance), at most 2
 input double InpMaxDrawdown   = 10.0;   // Stop new trades after this fall from the peak (%)
+input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
 input double InpDailyLoss     = 2.0;    // No new trades today after this loss (% of balance)
 input double InpMaxGap        = 0.25;   // Skip the bar if price is already this far past entry (x risk)
 input bool   InpAutoAtStart   = false;  // Start with auto trading ON
@@ -30,6 +31,9 @@ CTrade   g_trade;
 bool     g_auto = false;
 bool     g_tester = false;
 string   g_peakName;
+string   g_dayName;
+string   g_startName;
+double   g_lastEquity = 0;
 string   g_status = "";
 string   g_lastAlert = "";
 datetime g_nextSync = 0;
@@ -62,7 +66,7 @@ int OnInit()
       return(INIT_FAILED);
      }
    if(InpChannelDays < 2 || InpAtrDays < 2 || InpEmaDays < 2 || InpMomentumDays < 1 || InpAtrMult <= 0 ||
-      InpRiskPercent <= 0 || InpRiskPercent > 2 || InpDailyLoss <= 0 || InpMaxDrawdown <= 0 || InpMaxDrawdown >= 100)
+      InpRiskPercent <= 0 || InpRiskPercent > 2 || InpDailyProfit < 0 || InpDailyLoss <= 0 || InpMaxDrawdown <= 0 || InpMaxDrawdown >= 100)
      {
       Alert("GoldTrendDemo4h: a setting is out of range.");
       return(INIT_PARAMETERS_INCORRECT);
@@ -71,6 +75,8 @@ int OnInit()
    g_trade.SetTypeFillingBySymbol(_Symbol);
    g_auto = g_tester || InpAutoAtStart;
    g_peakName = "GTD_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + IntegerToString(InpMagic);
+   g_dayName = g_peakName + "_day";
+   g_startName = g_peakName + "_start";
    if(InpResetSafety || !GlobalVariableCheck(g_peakName))
       GlobalVariableSet(g_peakName, AccountInfoDouble(ACCOUNT_BALANCE));
    if(!g_tester)
@@ -118,6 +124,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
 void Sync()
   {
    datetime now = TimeCurrent();
+   TrackDay(now);
    if(now < g_nextSync)
       return;
    g_nextSync = now + (g_tester ? 60 : 1);
@@ -154,6 +161,12 @@ void Sync()
       g_status = "Daily loss limit reached, no new trades today";
       Notify(g_status);
      }
+   else if(DayProfitHit())
+     {
+      CancelPending();
+      g_status = StringFormat("Daily profit of %.1f%% reached, done for today", InpDailyProfit);
+      Notify(g_status);
+     }
    else if(g_side == 0)
      {
       CancelPending();
@@ -177,6 +190,47 @@ void Sync()
         }
      }
    Show(halted);
+  }
+
+//+------------------------------------------------------------------+
+//| Remember the account's equity at the start of each server day    |
+//+------------------------------------------------------------------+
+void TrackDay(const datetime now)
+  {
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   double midnight = (double)(now - now % 86400);
+   if(!GlobalVariableCheck(g_dayName) || GlobalVariableGet(g_dayName) != midnight)
+     {
+      GlobalVariableSet(g_dayName, midnight);
+      GlobalVariableSet(g_startName, g_lastEquity > 0 ? g_lastEquity : equity);
+     }
+   g_lastEquity = equity;
+  }
+
+double DayTarget()
+  {
+   return(GlobalVariableGet(g_startName) * (1.0 + InpDailyProfit / 100.0));
+  }
+
+bool DayProfitHit()
+  {
+   // A hair of tolerance, because the last fill can be a few cents off
+   return(InpDailyProfit > 0 && AccountInfoDouble(ACCOUNT_BALANCE) >= DayTarget() * 0.9995);
+  }
+
+//+------------------------------------------------------------------+
+//| Price at which the selected position brings the day to its target|
+//| It is sent to the broker as the take profit. 0 means none.       |
+//+------------------------------------------------------------------+
+double DayTargetPrice(const int side, const double entry)
+  {
+   double gain = 0;
+   ENUM_ORDER_TYPE type = (side > 0) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   if(InpDailyProfit <= 0 ||
+      !OrderCalcProfit(type, _Symbol, PositionGetDouble(POSITION_VOLUME), entry, entry + side, gain) || gain <= 0)
+      return(0);
+   double need = DayTarget() - AccountInfoDouble(ACCOUNT_BALANCE) - PositionGetDouble(POSITION_SWAP);
+   return(RoundPrice(entry + side * need / gain));
   }
 
 //+------------------------------------------------------------------+
@@ -336,6 +390,7 @@ double Lots(string &why)
 
 //+------------------------------------------------------------------+
 //| Move the stop behind the best 4h close   , never backwards    |
+//| and keep the take profit at the daily profit target              |
 //+------------------------------------------------------------------+
 void TrailStop(const ulong ticket)
   {
@@ -349,8 +404,6 @@ void TrailStop(const ulong ticket)
                            DoubleToString(entry, _Digits), DoubleToString(current, _Digits));
 
    int days = iBarShift(_Symbol, PERIOD_H4, opened);
-   if(days < 1 && current > 0)
-      return;              // opened on this bar, the first stop stands
    double best = entry;
    for(int i = 1; i <= days; i++)
      {
@@ -359,18 +412,21 @@ void TrailStop(const ulong ticket)
          best = c;
      }
    double wanted = RoundPrice(best - side * InpAtrMult * g_atr);
-   if(current > 0 && (wanted - current) * side < _Point)
+   if(current > 0 && (days < 1 || (wanted - current) * side < _Point))
+      wanted = current;    // opened on this bar, or no better than the stop in place
+   double target = DayTargetPrice(side, entry);
+   if(MathAbs(wanted - current) < _Point && MathAbs(target - PositionGetDouble(POSITION_TP)) < _Point)
       return;
 
    double price = (side > 0) ? SymbolInfoDouble(_Symbol, SYMBOL_BID) : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    double minGap = SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
    bool ok;
-   if((price - wanted) * side <= 0)
-      ok = g_trade.PositionClose(ticket);           // price is already through the new stop
-   else if((price - wanted) * side <= minGap)
+   if((price - wanted) * side <= 0 || (target > 0 && (price - target) * side >= 0))
+      ok = g_trade.PositionClose(ticket);           // price is already through the new stop or the day's target
+   else if((price - wanted) * side <= minGap || (target > 0 && (target - price) * side <= minGap))
       return;
    else
-      ok = g_trade.PositionModify(ticket, wanted, 0);
+      ok = g_trade.PositionModify(ticket, wanted, target);
    if(!ok)
      {
       g_status = "Stop change refused: " + g_trade.ResultRetcodeDescription();

@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from goldbot.config import CostConfig, StrategyConfig
+from goldbot.config import CostConfig, RiskConfig, StrategyConfig
 from goldbot.strategy import daily_trend, trend_series
 from goldbot.trend import TrendConfig, daily_bars, run_trend
 from test_goldbot import random_walk
@@ -81,3 +81,12 @@ def test_same_day_trade_pays_no_overnight_charge():
     server = lambda t: (t.dt.tz_convert("America/New_York") + pd.Timedelta(hours=7)).dt.date
     same_day = server(a.entry_time) == server(a.exit_time)
     assert same_day.any() and (a.r[same_day] == b.r[same_day]).all() and (a.r[~same_day] > b.r[~same_day]).all()
+
+
+def test_daily_profit_cap_stops_the_day():
+    bars = random_walk(200, seed=4)
+    cfg = dict(costs=FREE, timeframe="1h")
+    _, free, _ = run_trend(bars, NO_SWAP, **cfg)
+    _, capped, rm = run_trend(bars, NO_SWAP, RiskConfig(daily_profit_cap=0.004), **cfg)
+    best = lambda e: e.groupby(e.index.normalize()).last().pct_change().max()
+    assert rm.capped_days > 3 and best(free) > 0.005 and best(capped) < 0.0045    # above 0.004 only when a bar opens past the target

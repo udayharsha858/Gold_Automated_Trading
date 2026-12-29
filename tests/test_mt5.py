@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from goldbot.config import CostConfig
+from goldbot.config import CostConfig, RiskConfig
 from goldbot.trend import TrendConfig, run_trend, signal_bars
 from test_goldbot import random_walk
 
@@ -57,7 +57,7 @@ def simulate(exe, folder, demo=1, tester=1, balance=1e6, *extra, timeframe="1D")
 @pytest.mark.parametrize("timeframe", BOTS)
 def test_same_trades_as_python(market, tmp_path, timeframe):
     folder, bars = market
-    code, deals = simulate(build(tmp_path, timeframe, InpMaxDrawdown="99"), folder, timeframe=timeframe)
+    code, deals = simulate(build(tmp_path, timeframe, InpMaxDrawdown="99", InpDailyProfit="0"), folder, timeframe=timeframe)
     py, _, _ = run_trend(bars, TrendConfig(long_swap=0, short_swap=0), costs=CostConfig(0, 0),
                          trade_from="2025-01-01", timeframe=timeframe)
     entries, exits = deals[deals.exit == 0].reset_index(), deals[deals.exit == 1].reset_index()
@@ -65,6 +65,19 @@ def test_same_trades_as_python(market, tmp_path, timeframe):
     assert exits.side.tolist() == py.side.tolist()
     assert (entries.price[:len(py)] - py.entry).abs().max() < 0.02
     assert (exits.price - py.exit).abs().max() < 0.02
+
+
+@pytest.mark.parametrize("timeframe, cap", [("1D", 0.002), ("4h", 0.004)])
+def test_daily_profit_cap_matches_python(market, tmp_path, timeframe, cap):
+    folder, bars = market
+    # A big balance, because rounding to 0.01 lot moves the target price a little
+    _, deals = simulate(build(tmp_path, timeframe, InpMaxDrawdown="99", InpDailyProfit=str(cap * 100)), folder,
+                        balance=1e8, timeframe=timeframe)
+    py, _, rm = run_trend(bars, TrendConfig(long_swap=0, short_swap=0), RiskConfig(daily_profit_cap=cap), CostConfig(0, 0),
+                          trade_from="2025-01-01", timeframe=timeframe)
+    exits = deals[deals.exit == 1].reset_index()
+    assert rm.capped_days > 3 and len(exits) == len(py)
+    assert (exits.price - py.exit).abs().max() < 0.05
 
 
 def test_4h_bot_is_made_from_the_1d_bot():
