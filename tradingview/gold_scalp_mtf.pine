@@ -1,9 +1,10 @@
 //@version=6
 // Gold scalping for 5m and 15m charts with 30m and 1h trend confirmation. DEMO ONLY: not proven. Add it to a gold chart, for
-// example OANDA:XAUUSD. Nothing to set. Same rules as "day_break" with the "wide" exit in goldbot/confluence.py.
+// example OANDA:XAUUSD. Nothing to set. Same rules as "strong_break" with the "wide" exit in goldbot/confluence.py.
 // Results: docs/confluence_test_results.md.
 // Buy when a candle closes above the day's high so far, sell when it closes below the day's low so far, only
-//   - when the last finished 30m candle and the last finished 1h candle agree: past a 3 ATR trailing stop and past their 50-candle EMA
+//   - when the last finished 30m candle and the last finished 1h candle agree: past a 3 ATR trailing stop and past their 50-candle EMA,
+//     both with ADX 14 at 22 or more (Uday's ADX level)
 //   - 03:00-06:00 and 08:00-12:00 New York, one trade in each
 // Stop: 0.25 of the 20-day average daily range. Target: twice that. Everything closes at 16:30 New York.
 // 60-second rule: the target is only placed after the first candle has closed. The stop loss works from the first second.
@@ -81,6 +82,7 @@ RULES = "TRADING RULES: these change the trades"
 T_FAST = "30m and 1h agree"
 T_SLOW = "4h"
 trendFrom   = input.string(T_FAST, "Trend must agree on", options = [T_FAST, T_SLOW], group = RULES, tooltip = "4h lost less in our 2009-2026 test, but neither made money at BrightFunded's costs.", display = display.none)
+needStrong  = input.bool(true, "Only when ADX is strong on 30m and 1h", group = RULES, tooltip = "ADX 14 at the level set under CONFIRMATIONS, or more, on both. In our 2009-2026 test this took about half the trades and lost less, but still made no money at BrightFunded costs.", display = display.none)
 stopPart    = input.float(0.25, "Stop (part of the average daily range)", minval = 0.05, step = 0.05, group = RULES, display = display.none)
 targetPart  = input.float(0.50, "Target (part of the average daily range)", minval = 0.05, step = 0.05, group = RULES, display = display.none)
 allowShort  = input.bool(true, "Allow sell trades", group = RULES, display = display.none)
@@ -104,12 +106,18 @@ trailSide(float a, float mult) =>
             level := way == 1 ? math.max(level, close - mult * a) : math.min(level, close + mult * a)
     [way, level]
 bigTrend(simple int len, simple int skip) =>
-    [way, _] = trailSide(ta.sma(ta.tr(true), 20), 3)
+    [way, _unused] = trailSide(ta.sma(ta.tr(true), 20), 3)
     e = ta.ema(close, len)
     bar_index < skip ? 0 : way == 1 and close > e ? 1 : way == -1 and close < e ? -1 : 0
 finishedTrend(simple int len, simple int skip) =>
     t = bigTrend(len, skip)
     t[1]
+finishedAdx() =>
+    [_, _, a] = ta.dmi(14, 14)
+    a[1]
+currentAdx() =>
+    [_, _, a] = ta.dmi(14, 14)
+    a
 finishedRange() =>
     a = ta.sma(ta.tr(true), 20)
     a[1]
@@ -118,6 +126,10 @@ before30 = request.security(standard, "30", finishedTrend(50, 100), lookahead = 
 now30 = request.security(standard, "30", bigTrend(50, 100))
 before60 = request.security(standard, "60", finishedTrend(50, 100), lookahead = barmerge.lookahead_on)
 now60 = request.security(standard, "60", bigTrend(50, 100))
+adxBefore30 = request.security(standard, "30", finishedAdx(), lookahead = barmerge.lookahead_on)
+adxNow30 = request.security(standard, "30", currentAdx())
+adxBefore60 = request.security(standard, "60", finishedAdx(), lookahead = barmerge.lookahead_on)
+adxNow60 = request.security(standard, "60", currentAdx())
 before240 = request.security(standard, "240", finishedTrend(200, 200), lookahead = barmerge.lookahead_on)
 now240 = request.security(standard, "240", bigTrend(200, 200))
 dayRange = request.security(standard, "D", finishedRange(), lookahead = barmerge.lookahead_on)
@@ -132,6 +144,9 @@ endMin = clock(time) + timeframe.multiplier
 side30 = endMin % 30 == 0 ? now30 : before30
 side60 = endMin % 60 == 0 ? now60 : before60
 side240 = endMin % 240 == 0 ? now240 : before240
+adx30 = endMin % 30 == 0 ? adxNow30 : adxBefore30
+adx60 = endMin % 60 == 0 ? adxNow60 : adxBefore60
+strongBig = adx30 >= adxLevel and adx60 >= adxLevel
 trend = trendFrom == T_SLOW ? side240 : side30 == side60 ? side30 : 0
 newDay = dayOf(time) != dayOf(nz(time[1], time))
 WINDOW1 = 10 * 60
@@ -177,7 +192,7 @@ if newDay
 nowWindow = window(endMin)
 risk = stopPart * dayRange
 newsTime = skipNews and (math.abs(endMin - 930) <= 5 or math.abs(endMin - 1020) <= 5)
-allowed = chartOk and trend != 0 and (trend == 1 or allowShort) and not na(risk) and not dayDone and not dayStopped and not totalStopped
+allowed = chartOk and trend != 0 and (trend == 1 or allowShort) and not na(risk) and not dayDone and not dayStopped and not totalStopped and (not needStrong or strongBig)
 orderSide := 0
 if allowed and not newsTime and pos == 0 and nowWindow > 0 and nowWindow != usedWindow
     if trend == 1 and close > highBefore
@@ -395,7 +410,7 @@ if lastRun and showPanel
     add(dLast or dWhy, "Last trade", not dLast ? (n < 0 ? "None yet" : lastWhy) : lastText + (dWhy and n >= 0 ? ", " + lastWhy : ""), INK)
     add(dPrices, "Last trade prices", n < 0 ? "-" : price(strategy.closedtrades.entry_price(n)) + " to " + price(strategy.closedtrades.exit_price(n)) + "\n" + ago(strategy.closedtrades.exit_time(n)), INK)
     add(dExit, "Exit rule", "stop loss, target\nor 4:30 pm New York", INK)
-    add(dTrend, trendFrom == T_SLOW ? "Trend 4h" : "Trend 30m / 1h", trendFrom == T_SLOW ? arrow(side240) : arrow(side30) + " / " + arrow(side60), INK)
+    add(dTrend, trendFrom == T_SLOW ? "Trend 4h" : "Trend 30m / 1h", trendFrom == T_SLOW ? arrow(side240) : arrow(side30) + " / " + arrow(side60) + (strongBig ? "\nstrong" : "\nnot strong"), INK)
     s1 = trend == -1 ? sellTrail : buyTrail
     s2 = trend == -1 ? sellStructure : buyStructure
     s3 = trend == -1 ? sellRsi : buyRsi
@@ -406,7 +421,7 @@ if lastRun and showPanel
     add(dOpen, "Open trade", pos == 0 ? "-" : signed(strategy.openprofit / (strategy.equity - strategy.openprofit) * 100), pos == 0 ? INK : strategy.openprofit > 0 ? buyColor : sellColor)
     add(dDay, "Today", signed((strategy.equity / todayStart - 1) * 100) + (dayProfit > 0 ? " (limit +" + str.tostring(dayProfit) + "%)" : ""), INK)
     add((dRisk or tooBig) and usable, "Lot size", na(lots) ? "-" : tooBig ? "TOO BIG: 0.01 lot risks\n" + str.tostring(lotRisk / accountSize * 100, "0.0") + "%, your limit is " + str.tostring(riskPct) + "%" : str.tostring(lots, "0.00") + " (risk $" + str.tostring(lots * 100 * lotRisk, "#,##0") + ")", tooBig ? warnColor : INK)
-    add(dTest, "Our test 2009-2026", trendFrom == T_SLOW ? "see gold_scalp.pine" : timeframe.multiplier == 15 ? "BrightFunded costs -32.1%\nJustMarkets costs -11.9%" : "BrightFunded costs -26.9%\nJustMarkets costs -4.1%", warnColor)
+    add(dTest, "Our test 2009-2026", trendFrom == T_SLOW ? "not tested like this" : needStrong ? (timeframe.multiplier == 15 ? "BrightFunded costs -16.2%\nJustMarkets costs -3.4%" : "BrightFunded costs -2.9%\nJustMarkets costs +12.8%") : timeframe.multiplier == 15 ? "BrightFunded costs -32.1%\nJustMarkets costs -11.9%" : "BrightFunded costs -26.9%\nJustMarkets costs -4.1%", warnColor)
     add(true, "Status", "DEMO ONLY, not proven", warnColor)
     count = array.size(titles)
     if count > 0

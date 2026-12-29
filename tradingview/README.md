@@ -4,6 +4,8 @@
 - `gold_trend.pine`: daily signals on every chart. The MT5 bot follows this one.
 - `gold_breakout.pine`: the session breakout, for comparison.
 - `gold_scalp.pine`: scalping for 5m and 15m. **Demo only:** the rule did not pass our tests (`docs/scalp_v2_test_results.md`).
+- `gold_scalp_mtf.pine`: scalping for 5m and 15m with 30m and 1h trend and ADX confirmation, a 60-second hold rule, and our own versions of the features
+  on Uday's chart. **Demo only:** it did not pass our tests (`docs/confluence_test_results.md`).
 
 1. Open a chart of `OANDA:XAUUSD`.
 2. Open the Pine Editor, delete the sample code, paste the whole script, then save and choose "Add to chart".

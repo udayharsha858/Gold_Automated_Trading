@@ -122,7 +122,7 @@ def confirmed(bars: pd.DataFrame, ends: np.ndarray) -> tuple[np.ndarray, np.ndar
         side[:100] = 0
         at = np.searchsorted((x.index + pd.Timedelta(name)).as_unit("s").asi8, ends, side="right") - 1
         sides.append(np.where(at >= 0, side[at], 0))
-        strong &= adx(x)[at] >= 22
+        strong &= (at >= 0) & (adx(x)[at] >= 22)
     return np.where(sides[0] == sides[1], sides[0], 0), strong
 
 
