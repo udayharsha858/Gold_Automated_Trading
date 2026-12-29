@@ -500,9 +500,7 @@ if lastRun and showPanel
     add(dOpen, "Open trade", pos == 0 ? "-" : signed(strategy.openprofit / (strategy.equity - strategy.openprofit) * 100), pos == 0 ? INK : strategy.openprofit > 0 ? buyColor : sellColor)
     add(dDay, "Today", signed((strategy.equity / todayStart - 1) * 100) + (dayProfit > 0 ? " (limit +" + str.tostring(dayProfit) + "%)" : ""), INK)
     add((dRisk or tooBig) and usable, "Lot size", na(lots) ? "-" : tooBig ? "TOO BIG: 0.01 lot risks\n" + str.tostring(lotRisk / accountSize * 100, "0.0") + "%, your limit is " + str.tostring(riskPct) + "%" : str.tostring(lots, "0.00") + " (risk $" + str.tostring(lots * 100 * lotRisk, "#,##0") + ")", tooBig ? warnColor : INK)
-    add(dTest, "Our test 2009-2026", timeframe.multiplier == 15 ? "lost, profit factor 0.75
-2024-2026: 0.83" : "lost, profit factor 0.74
-2024-2026: 1.05", warnColor)
+    add(dTest, "Our test 2009-2026", timeframe.multiplier == 15 ? "lost, profit factor 0.75\n2024-2026: 0.83" : "lost, profit factor 0.74\n2024-2026: 1.05", warnColor)
     add(true, "Status", "DEMO ONLY, not proven", warnColor)
     count = array.size(titles)
     if count > 0
