@@ -39,7 +39,7 @@ def test_no_lookahead():
     assert all((early[k] != 0).sum() > 5 for k in ENTRIES)
 
 
-@pytest.mark.parametrize("exit_", EXITS)
+@pytest.mark.parametrize("exit_", EXITS + ("wide",))
 def test_trades_follow_the_rules(exit_):
     for entry in ENTRIES:
         x = simulate(M, D5, entry, exit_, 300)
@@ -50,7 +50,7 @@ def test_trades_follow_the_rules(exit_):
         out = (M["t"][np.searchsorted(M["utc"], x.exit_time)] % 86400) // 60
         assert ((at >= OPEN) & (at <= SHUT + 5)).all() and (out < FLAT).all()
         gain = (x.exit - x.entry) * x.side / x.R
-        assert np.allclose(gain[x.why == "target"], 1.5)
+        assert np.allclose(gain[x.why == "target"], 2.0 if exit_ == "wide" else 1.5)
         assert (gain[x.why == "stop loss"] <= -1 + 1e-9).all()
         if len(x) > 100:                                     # a random walk has nothing to find
             assert abs(gain.mean() / gain.std() * len(x) ** 0.5) < 3.5

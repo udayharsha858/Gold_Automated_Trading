@@ -11,13 +11,14 @@ import pandas as pd
 from .data import load
 from .movement import true_range
 from .points import load_m1
-from .scalp_v2 import CHARTS, PERIODS, trail_side
+from .scalp_v2 import CHARTS, PERIODS, trail_side, window_of
 from .trend import signal_bars
 
 PARTS = ("contrarian", "divergence", "choch", "catcher", "eq_sweep")
 ENTRIES = PARTS + ("day_break", "combo", "random")
 EXITS = ("target", "lux")
-COSTS = {"just": (0.10, 0.10), "bright": (0.28, 0.10), "double": (0.56, 0.20)}     # spread with commission, slippage per market or stop fill
+WIDE = ("day_break", "combo", "random")                                            # entries also tested with the "wide" exit
+COSTS = {"free": (0.0, 0.0), "just": (0.10, 0.10), "bright": (0.28, 0.10), "double": (0.56, 0.20)}     # spread with commission, slippage per market or stop fill
 OPEN, SHUT, FLAT = 10 * 60, 19 * 60, 23 * 60 + 30
 REWARD, COVER, PER_DAY, HOLD, RISK = 1.5, 0.50, 4, 60, 0.0025
 BAR = 60                                                                           # a close is known this many seconds after the minute starts
@@ -148,6 +149,9 @@ def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, seconds: int) -> 
     ends, day, D, minute, close = (d[k].to_numpy() for k in ("end", "day", "D", "minute", "close"))
     side = np.where((d[entry] == d.way) & (minute >= OPEN) & (minute <= SHUT) & ~np.isnan(D), d[entry], 0)
     width = np.clip(np.where(side == 1, d.below, d.above), NEAR * D, FAR * D)
+    window, used, reward = window_of(minute, True), set(), REWARD
+    if exit_ == "wide":
+        side, width, reward = np.where(window > 0, side, 0), FAR * D, 2.0
     trail, zone = d.trail.to_numpy(), d.zone.to_numpy()
     starts = np.searchsorted(t, ends)
     free, today, count, rows = 0, None, 0, []
@@ -157,13 +161,13 @@ def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, seconds: int) -> 
             continue
         if day[i] != today:
             today, count = day[i], 0
-        if count >= PER_DAY:
+        if count >= PER_DAY or exit_ == "wide" and (day[i], window[i]) in used:
             continue
         last = int(np.searchsorted(t, day[i] * 86400 + FLAT * 60)) - 1
         if last <= j:
             continue
         p, R = o[j], float(width[i])
-        stop, goal, why = p - s * R, p + s * REWARD * R, "stop loss"
+        stop, goal, why = p - s * R, p + s * reward * R, "stop loss"
         x = None
         k, first = i + 1, j                                  # candle k is the one that minute `first` belongs to
         while x is None:
@@ -171,7 +175,7 @@ def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, seconds: int) -> 
             if end >= first:
                 hit = ((l if s == 1 else h)[first:end + 1] - stop) * s <= 0
                 a = int(hit.argmax()) if hit.any() else 10 ** 9
-                if exit_ == "target":
+                if exit_ != "lux":
                     good = ((h if s == 1 else l)[first:end + 1] - goal) * s >= 0
                     good &= t[first:end + 1] >= t[j] + HOLD
                     b = int(good.argmax()) if good.any() else 10 ** 9
@@ -196,6 +200,7 @@ def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, seconds: int) -> 
         best = max(0.0, (((h if s == 1 else l)[j:x] - p) * s).max()) if x > j else 0.0
         rows.append((m["utc"][j], m["utc"][x], day[i], s, p, price, R, at_limit, best, why, int(t[x] - t[j]) + (0 if at_limit or "stop" in why else BAR)))
         count += 1
+        used.add((day[i], window[i]))
         free = x + 1
     return pd.DataFrame(rows, columns=["entry_time", "exit_time", "day", "side", "entry", "exit", "R", "limit_out", "best", "why", "held"])
 
@@ -234,7 +239,7 @@ def rate(x: pd.DataFrame, cost: str) -> dict:
 def test(chart: str) -> list[dict]:
     m, d, rows = load_m1(), prepare(load(), CHARTS[chart]), []
     for entry in ENTRIES:
-        for exit_ in EXITS:
+        for exit_ in EXITS + (("wide",) if entry in WIDE else ()):
             x = simulate(m, d, entry, exit_, CHARTS[chart])
             when = pd.to_datetime(x.entry_time, unit="s")
             for cost in COSTS:
