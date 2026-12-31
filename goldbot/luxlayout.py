@@ -57,10 +57,11 @@ def features(bars: pd.DataFrame, seconds: int) -> pd.DataFrame:
 
 
 def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, wider: tuple = (0.0, 0.0)) -> pd.DataFrame:
-    """`wider` moves the stop of buys and of sells further away, in dollars."""
+    """`wider` moves the stop of buys and of sells further away, in dollars. A `stop` column in d gives each signal its own stop price."""
     t, o, h, l, c = (m[k] for k in ("t", "open", "high", "low", "close"))
     ends, day, minute, close, atr, R_, r, step, trace = (d[k].to_numpy() for k in ("end", "day", "minute", "close", "atr", "R", "rsi", "step", "trace"))
     side = np.where((minute >= OPEN) & (minute <= SHUT), d[entry].to_numpy(), 0)
+    levels = d["stop"].to_numpy() if "stop" in d else None
     starts, rows = np.append(np.searchsorted(t, ends), len(t)), []
     free, today, count = 0, None, 0
     for i in np.flatnonzero(side):
@@ -75,7 +76,9 @@ def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, wider: tuple = (0
         if last <= j:
             continue
         p, R = o[j], float(R_[i])
-        W = R + wider[0 if s == 1 else 1]
+        W = (R if levels is None else (p - levels[i]) * s) + wider[0 if s == 1 else 1]
+        if W <= 0:
+            continue                                              # opened beyond its own stop
         stop, goal, why, x, strong = p - s * W, p + s * REWARD * R, "stop loss", None, False
         good_side, bad_side = (h, l) if s == 1 else (l, h)
         k, first = i + 1, j
