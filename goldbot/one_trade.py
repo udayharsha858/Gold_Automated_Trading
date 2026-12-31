@@ -12,7 +12,7 @@ from .points import load_m1
 from .spread_stop import cheap
 
 
-def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, manage=None, follow=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, manage=None, follow=None, enter=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     a5, a15, t = lux.arrays(m, d5), sl1.arrays(d15), m["t"]
     trend, touch, trend_open, touch_open = [], [], [], []
     queue, today, count, free5, free15 = lux.signals(m, d5, "dip"), None, 0, 0, 0
@@ -35,7 +35,7 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, ma
     for i, s, j, last in setups(m, d15, "lux", True):
         if j < free15:
             continue
-        done, row = sl1.one(m, a15, i, s, j, last, "di", "tp2")
+        done, row = enter(m, a15, i, s, j, last) if enter else sl1.one(m, a15, i, s, j, last, "di", "tp2")
         if manage and row:                                                                # another exit for SL1 trades
             done, row = manage(row, last)
         if row:
@@ -50,7 +50,7 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, ma
                 if q < j:
                     break
                 clear[(wait >= p) & (wait <= q)] = False
-            if rule and not clear[begin:].any():
+            if rule and not (clear[-1] if enter else clear[begin:].any()):      # `enter` opens at the market, without a waiting order
                 done, row = at + 1, None                                              # touched while no order could be placed
             else:
                 touch.append(row)
