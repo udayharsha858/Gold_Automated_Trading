@@ -47,3 +47,20 @@ Two more versions, written down before they are run. The start is the close of t
 | from start, half | close half, the rest as in "half" |
 
 Otherwise the trade is held to TP2 or the stop. Same reports, same conditions. Eight new tries in all.
+
+## Added after the second run: the same rule for all trades
+
+Uday then asked to use the same rule for trades with the trend too, not only against it. The "from start" results for trades against the trend were known when this was written; nothing below had been run.
+
+The trend now needs a side. Its score is the average ADX of 30m and 1h, plus if both point with the trade, minus if both point against it, and 0 if they disagree or are unclear.
+**The trend got worse for the trade** if the score is below its value at the start; if the trend is against the trade, an unchanged score counts too. For trades against the trend this is exactly the rule already tested.
+**Close when movement (RSI) is weaker than at the start and the trend got worse.**
+
+| Version | 15m SL1 bot | 5m Dip bot |
+|---|---|---|
+| all | every trade: close | now |
+| all, half | every trade: close half, the rest as in "half" | now |
+| 5m added | now | the rule is added to its present exits, on the 5m chart's RSI |
+| 5m instead | now | the rule replaces its "movement weak" exit; the stop, the stop moved to the entry at +1 R and the close at the end of the day stay |
+
+Four more tries, twelve in all here. SL1 results are also shown apart for trades with, against and without a clear trend. Same reports and conditions as above.
