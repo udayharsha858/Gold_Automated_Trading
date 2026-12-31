@@ -16,7 +16,7 @@ from .points import load_m1
 from .spread_stop import cheap
 from .trend import signal_bars
 
-VERSIONS = ("v1.30", "v1.40", "cut", "half", "full rule", "1:1 only", "movement only", "half risk", "from start", "from start, half")
+VERSIONS = ("v1.30", "v1.40", "cut", "half", "full rule", "1:1 only", "movement only", "half risk", "from start", "from start, half", "all", "all, half", "5m added", "5m instead")
 HOUR, YEAR = 4, 252                                                                   # candles; trading days
 fast_challenge.QUARTER = YEAR
 
@@ -29,6 +29,39 @@ def trend_power(bars: pd.DataFrame, ends: np.ndarray) -> np.ndarray:
         at = np.searchsorted((x.index + pd.Timedelta(name)).as_unit("s").asi8, ends, side="right") - 1
         out += np.where(at >= 0, adx(x)[at], np.nan) / 2
     return out
+
+
+def worse(rsi: np.ndarray, way: np.ndarray, power: np.ndarray, start: int, k: np.ndarray, s: int) -> np.ndarray:
+    """Movement weaker than at the start, and the trend worse for a trade on side s."""
+    score = way * s * power
+    trend = (score[k] < score[start]) | (score[k] == score[start]) & (score[k] < 0)
+    return ((rsi[k] - rsi[start]) * s < 0) & trend
+
+
+class Follower:
+    """The 5m trades with the rule added to the present exits, or in place of the "movement weak" one."""
+
+    def __init__(self, m: dict, d: pd.DataFrame, power: np.ndarray, version: str):
+        self.m, self.way, self.power = m, d.way.to_numpy(), power
+        self.a = lux.arrays(m, d)
+        if version == "5m instead":
+            self.a["ok"] = {s: np.zeros(len(d), bool) for s in (1, -1)}
+
+    @staticmethod
+    def plain(m: dict, d: pd.DataFrame):
+        a = lux.arrays(m, d)
+        return lambda i, s, j, last: lux.follow_trade(m, a, i, s, j, last, "move")
+
+    def __call__(self, i: int, s: int, j: int, last: int) -> tuple[int, tuple]:
+        m, a = self.m, self.a
+        x, row = lux.follow_trade(m, a, i, s, j, last, "move")
+        k = np.arange(i + 2, np.searchsorted(a["starts"], x + 1))                     # i + 1 is the candle of the entry
+        k = k[a["starts"][k] - 1 < x]
+        bad = worse(a["rsi"], self.way, self.power, i + 1, k, s) if len(k) else np.zeros(0, bool)
+        if bad.any():
+            x = int(a["starts"][k[bad.argmax()]]) - 1
+            row = (row[0], m["utc"][x], *row[2:5], m["close"][x], row[6], False, row[8], "managed", int(m["t"][x] - m["t"][j]))
+        return x, row
 
 
 class Manager:
@@ -46,10 +79,12 @@ class Manager:
 
     def cut(self, s: int, ke: int, x: int) -> int | None:
         """First candle after which the trade is cut, if that is before minute x."""
-        if self.version.startswith("from start"):
+        if self.version.startswith(("from start", "all")):
             k = np.arange(ke + 2, np.searchsorted(self.after, x + 1))                 # ke + 1 is the candle of the entry: the start
             k = k[self.after[k] - 1 < x]
-            both = ((self.rsi[k] - self.rsi[ke + 1]) * s < 0) & (self.way[k] == -s) & (self.power[k] >= self.power[ke + 1]) if len(k) else np.zeros(0, bool)
+            both = worse(self.rsi, self.way, self.power, ke + 1, k, s) if len(k) else np.zeros(0, bool)
+            if self.version.startswith("from start"):
+                both &= self.way[k] == -s
             return int(k[both.argmax()]) if both.any() else None
         k = np.arange(ke + 1 + HOUR, np.searchsorted(self.after, x + 1))              # the hour starts after the entry
         k = k[self.after[k] - 1 < x]
@@ -68,7 +103,7 @@ class Manager:
         good, bad = (m["high"], m["low"]) if s == 1 else (m["low"], m["high"])
         if against and version == "half risk":
             weight = 0.5
-        elif against and version not in ("v1.30", "v1.40"):
+        elif (against or version.startswith("all")) and version not in ("v1.30", "v1.40", "5m added", "5m instead"):
             k = self.cut(s, ke, x) if version != "1:1 only" else None
             e = int(self.after[k]) - 1 if k is not None else NONE
             goal = p + s * R
@@ -94,11 +129,11 @@ class Manager:
                         x, price, limit = b, even, True
         r = self.r(row, price, limit)
         r = weight * r if part is None else (part[1] + r) / 2
-        self.done[row[0]] = (r, m["utc"][part[0]] if part else 0, part[1] if part else 0.0, weight, bool(against))
+        self.done[row[0]] = (r, m["utc"][part[0]] if part else 0, part[1] if part else 0.0, weight, int(self.way[ke] * s))
         return x + 1, (row[0], m["utc"][x], *row[2:5], price, R, limit, *row[8:10], int(t[x] - t[at]), i)
 
     def add(self, x: pd.DataFrame) -> pd.DataFrame:
-        extra = pd.DataFrame([self.done[v] for v in x.entry_time], columns=["r", "part_time", "part_r", "weight", "against"], index=x.index)
+        extra = pd.DataFrame([self.done[v] for v in x.entry_time], columns=["r", "part_time", "part_r", "weight", "trend"], index=x.index)
         return pd.concat([x, extra], axis=1)
 
 
@@ -111,6 +146,21 @@ def alone(m: dict, d: pd.DataFrame, manage: Manager) -> pd.DataFrame:
                 free, row = manage(row, last)
                 rows.append(row)
     return pd.DataFrame(rows, columns=sl1.COLUMNS)
+
+
+def five_alone(m: dict, d: pd.DataFrame, follow: Follower | None) -> pd.DataFrame:
+    """lux.simulate with another exit."""
+    follow = follow or Follower.plain(m, d)
+    free, today, count, rows, day = 0, None, 0, [], d.day.to_numpy()
+    for i, s, j, last in lux.signals(m, d, "dip"):
+        if day[i] != today:
+            today, count = day[i], 0
+        if j >= free and count < lux.PER_DAY:
+            x, row = follow(i, s, j, last)
+            rows.append(row)
+            count, free = count + 1, x + 1
+    x = pd.DataFrame(rows, columns=lux.COLUMNS)
+    return x.assign(r=results(x, "bright")[0], part_time=0, part_r=0.0, weight=1.0, trend=1)
 
 
 def path(bars: pd.DataFrame, x: pd.DataFrame) -> tuple[list, np.ndarray]:
@@ -167,19 +217,24 @@ def run(version: str) -> tuple[list, list, list]:
     power = trend_power(bars, d15.end.to_numpy())
     one, two = Manager(m, d, strong, version, power), Manager(m, d, strong, version, power)
     single = one.add(alone(m, d, one))
-    trend, touch = together(m, d5, d, manage=two)
-    trend = trend.assign(r=results(trend, "bright")[0], part_time=0, part_r=0.0, weight=1.0, against=False)
+    follow = Follower(m, d5, trend_power(bars, d5.end.to_numpy()), version) if version.startswith("5m") else None
+    trend, touch = together(m, d5, d, manage=two, follow=follow)
+    trend = trend.assign(r=results(trend, "bright")[0], part_time=0, part_r=0.0, weight=1.0, trend=1)
     both = pd.concat([trend, two.add(touch)]).sort_values("entry_time").reset_index(drop=True)
     if version == "v1.30":
         assert single[sl1.COLUMNS].equals(sl1.simulate(m, d, "di", "tp2")) and np.allclose(single.r, results(single, "bright")[0])
     rows, groups, accounts = [], [], []
-    for bots, x in (("SL1 alone", single), ("both bots", both)):
+    five = five_alone(m, d5, follow)
+    for bots, x in (("SL1 alone", single), ("5m alone", five), ("both bots", both)):
+        if bots == "SL1 alone" and version.startswith("5m") or bots == "5m alone" and not version.startswith(("5m", "v1.30")):
+            continue
         when = pd.to_datetime(x.entry_time, unit="s")
         for span, (a, b) in SPANS.items():
             part = x[(when >= a) & (when < b)]
             rows.append({"bots": bots, "span": span, "version": version, **summary(part)})
-            if bots == "SL1 alone" and part.against.sum() > 5:
-                groups.append({"span": span, "version": version, **summary(part[part.against])})
+            for way, name in ((1, "with"), (-1, "against"), (0, "unclear")):
+                if bots == "SL1 alone" and (part.trend == way).sum() > 5:
+                    groups.append({"trend": name, "span": span, "version": version, **summary(part[part.trend == way])})
         accounts += [{"bots": bots, "version": version, "start": s, "limits": n, "end": e} for s, n, e in challenge(*path(bars, x))]
     return rows, groups, accounts
 
@@ -190,7 +245,7 @@ def main() -> None:
         rows, groups, accounts = (pd.DataFrame(sum(v, [])) for v in zip(*pool.map(run, sys.argv[1:] or VERSIONS)))
     pd.set_option("display.width", 260, "display.max_columns", 40, "display.max_rows", 500)
     print(rows.sort_values(["bots", "span"], kind="stable").to_string(index=False))
-    print("\nTRADES AGAINST THE TREND, SL1 alone\n", groups.sort_values("span", kind="stable").to_string(index=False))
+    print("\nSL1 alone BY TREND\n", groups.sort_values(["trend", "span"], kind="stable").to_string(index=False))
     for name, a, b in (("all", "2009", "2027"), ("2009-2021", "2009", "2022"), ("2022-2026", "2022", "2027")):
         y = accounts[(accounts.start >= a) & (accounts.start < b)]
         t = y.groupby(["bots", "limits", "version", "end"], sort=False).size().unstack(fill_value=0)

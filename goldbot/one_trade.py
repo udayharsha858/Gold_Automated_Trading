@@ -12,7 +12,7 @@ from .points import load_m1
 from .spread_stop import cheap
 
 
-def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, manage=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, manage=None, follow=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     a5, a15, t = lux.arrays(m, d5), sl1.arrays(d15), m["t"]
     trend, touch, trend_open, touch_open = [], [], [], []
     queue, today, count, free5, free15 = lux.signals(m, d5, "dip"), None, 0, 0, 0
@@ -27,7 +27,7 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, ma
                 today, count = a5["day"][i], 0
             if j < free5 or count >= lux.PER_DAY or rule and any(p < j <= q for p, q in touch_open[-2:]):
                 continue
-            x, row = lux.follow_trade(m, a5, i, s, j, last, "move")
+            x, row = follow(i, s, j, last) if follow else lux.follow_trade(m, a5, i, s, j, last, "move")
             trend.append(row)
             trend_open.append((j, x))
             count, free5 = count + 1, x + 1
