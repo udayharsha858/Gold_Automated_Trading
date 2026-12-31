@@ -11,7 +11,7 @@ from test_mt5 import ROOT, SCALP, build, pytestmark  # noqa: F401
 from test_mt5_scalp import FIRST, minutes_file, run  # noqa: F401
 
 START = 1e7
-BASE = {"InpUseDi": "false", "InpSkipAgainst": "false", "InpMaxCost": "0", "InpDailyProfit": "0"}
+BASE = {"InpUseDi": "false", "InpAgainst": "AGAINST_FULL", "InpMaxCost": "0", "InpDailyProfit": "0"}
 COLUMNS = ["t", "balance", "equity", "daily", "daily_bot", "total", "total_bot", "open"]
 
 
@@ -50,7 +50,7 @@ def test_floors(minutes_file, tmp_path, day_from, of, kind, stops, hour):
 @pytest.mark.parametrize("bot", SCALP[1:])
 def test_trades_close_at_the_safety_margin(minutes_file, tmp_path, bot):
     """A limit that trails the equity rises while a trade is in profit, so an open trade can meet it before its stop."""
-    more = {k: v for k, v in BASE.items() if k not in ("InpUseDi", "InpSkipAgainst") or bot == SCALP[2]}
+    more = {k: v for k, v in BASE.items() if k not in ("InpUseDi", "InpAgainst") or bot == SCALP[2]}
     exe = build(tmp_path, bot, **more, InpRiskPercent="1", InpDailyLimit="0", InpTotalLimit="1.5", InpTotalType="TOTAL_TRAIL_EQUITY")
     x = limits(exe, minutes_file, **({"M15": "1"} if bot == SCALP[2] else {}))
     assert ((x.open > 0) & (x.equity <= x.total_bot)).sum() == 0                    # closed at the first look
@@ -61,7 +61,7 @@ def test_trades_close_at_the_safety_margin(minutes_file, tmp_path, bot):
 @pytest.mark.parametrize("bot,seconds", ((SCALP[1], 1800), (SCALP[2], 7200)))
 def test_minimum_duration(minutes_file, tmp_path, bot, seconds):
     env = {"RECORD": str(tmp_path / "record.csv"), **({"M15": "1"} if bot == SCALP[2] else {})}
-    more = {k: v for k, v in BASE.items() if k not in ("InpUseDi", "InpSkipAgainst") or bot == SCALP[2]}
+    more = {k: v for k, v in BASE.items() if k not in ("InpUseDi", "InpAgainst") or bot == SCALP[2]}
     deals = run(build(tmp_path, bot, **more, InpAutoAtStart="true", InpDailyLimit="0", InpTotalLimit="0", InpHoldSeconds=str(seconds)), minutes_file, 1, 0, **env)[1]
     x = pd.read_csv(env["RECORD"])
     early = x["Closed before the minimum"] == "YES"

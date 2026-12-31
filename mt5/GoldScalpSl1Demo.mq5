@@ -8,8 +8,9 @@
 //| SL2), profit at 2 D on the other side (TP2). The order is        |
 //| cancelled when price reaches TP1 first.                          |
 //| No order waits while ADX and the DI lines are against the trade. |
-//| The same while the 30m and 1h trend are both against the trade.  |
 //| If price touches SL1 then, the signal is dropped.                |
+//| While the 30m and 1h trend are both against the trade, the order |
+//| has half the size. A setting can skip these trades instead.      |
 //| A signal is skipped when costs are over 8% of the stop distance. |
 //| No new order is placed while any gold trade is open. An order    |
 //| that waits already stays.                                        |
@@ -20,9 +21,16 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.40"
+#property version   "1.50"
 
 #include <Trade/Trade.mqh>
+
+enum ENUM_AGAINST
+  {
+   AGAINST_HALF,   // Half the risk
+   AGAINST_SKIP,   // Skip them
+   AGAINST_FULL    // Full risk
+  };
 
 enum ENUM_DAY_FROM
   {
@@ -67,7 +75,7 @@ input double InpLevelAtr      = 2.5;    // D, the distance from the signal to SL
 input double InpStopAt        = 2.1;    // Stop loss (x D, SL2 is 2)
 input bool   InpUseDi         = true;   // No trade when ADX and the DI lines are against it at SL1
 input double InpAdxLevel      = 25.0;   // ADX level from which the DI lines count
-input bool   InpSkipAgainst   = true;   // No trade while the 30m and 1h trend are both against it
+input ENUM_AGAINST InpAgainst = AGAINST_HALF; // Trades against the 30m and 1h trend
 input bool   InpWithTrend     = false;  // Only signals with the 30m and 1h trend
 input int    InpMostCandles   = 460;    // Give up after this many 15m candles (460 = five trading days)
 
@@ -91,6 +99,7 @@ string   g_timeName;
 string   g_spreadName;
 string   g_sideName;                     // side of the waiting signal, 0 for none
 string   g_noteName;
+string   g_weightName;                   // risk with which the waiting order was sent
 string   g_sentName;                     // 1 once the order of the waiting signal was sent
 ulong    g_lastExit = 0;
 double   g_lastEquity = 0;
@@ -171,6 +180,7 @@ int OnInit()
    g_sideName = g_baseName + "_side";
    g_noteName = g_baseName + "_trend";
    g_sentName = g_baseName + "_sent";
+   g_weightName = g_baseName + "_weight";
    if(InpResetSafety && AccountInfoDouble(ACCOUNT_BALANCE) > 0)
      {
       GlobalVariableSet(g_baseName, AccountInfoDouble(ACCOUNT_BALANCE));
@@ -459,13 +469,16 @@ void Watch(const datetime now)
      }
    string reason = Against(side);
    bool against = (reason != "");
-   if(order != 0 && (why != "" || against) && !g_trade.OrderDelete(order))
+   // The trend changed for or against the trade: send the order again with the right size
+   double sent = GlobalVariableCheck(g_weightName) ? GlobalVariableGet(g_weightName) : InpRiskPercent;
+   bool resize = (order != 0 && why == "" && !against && MathAbs(sent - RiskNow(side)) > 0.000001);
+   if(order != 0 && (why != "" || against || resize) && !g_trade.OrderDelete(order))
      {
       g_status = "Change refused: " + g_trade.ResultRetcodeDescription();
       g_nextSync = now + 5;
       return;                                          // look at everything again
      }
-   if(order != 0 && against)
+   if(order != 0 && (against || resize))
       GlobalVariableSet(g_sentName, 0);                // taken away by the bot itself, it may come back
    g_lastLook = now;
    if(why != "")
@@ -484,10 +497,10 @@ void Watch(const datetime now)
          g_status = StringFormat("WAIT, no %s order now: ", side > 0 ? "BUY" : "SELL") + reason;
       return;
      }
-   if(order == 0)
+   if(order == 0 || resize)
       Place(side);
    else
-      g_status = StringFormat("WAITING to %s at SL1", side > 0 ? "BUY" : "SELL");
+      g_status = StringFormat("WAITING to %s at SL1, ", side > 0 ? "BUY" : "SELL") + RiskText(side);
   }
 
 //+------------------------------------------------------------------+
@@ -740,10 +753,21 @@ void Enter(const int side, const ChartState &c, const string trend)
    Place(side);
   }
 
+// Risk of a trade opened now, in % of the balance
+double RiskNow(const int side)
+  {
+   return(InpAgainst == AGAINST_HALF && g_trend == -side ? InpRiskPercent / 2.0 : InpRiskPercent);
+  }
+
+string RiskText(const int side)
+  {
+   return(StringFormat("risk %.2f%%", RiskNow(side)) + (g_trend == -side ? ", against the trend" : ""));
+  }
+
 // Why no order may wait now, empty when it may
 string Against(const int side)
   {
-   if(InpSkipAgainst && g_trend == -side)
+   if(InpAgainst == AGAINST_SKIP && g_trend == -side)
       return("the 30m and 1h trend are against it");
    if(InpUseDi && g_support == -side)
       return("ADX and DI are against it");
@@ -779,7 +803,7 @@ void Place(const int side)
       return;
      }
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
-   double after = balance * (1.0 - InpRiskPercent / 100.0) - OpenRisk();
+   double after = balance * (1.0 - RiskNow(side) / 100.0) - OpenRisk();
    if(after < SafetyFloor())
      {
       g_status = "SAFETY STOP: the loss limit is too close, no new trade";
@@ -818,9 +842,10 @@ void Place(const int side)
      {
       GlobalVariableSet(g_sideName, side);
       GlobalVariableSet(g_sentName, 1);
+      GlobalVariableSet(g_weightName, RiskNow(side));
      }
    if(ok)
-      g_status = "AUTO: " + plan + StringFormat(", %.2f lots", lots);
+      g_status = "AUTO: " + plan + StringFormat(", %.2f lots, ", lots) + RiskText(side);
    else
       g_status = "Order refused: " + g_trade.ResultRetcodeDescription();
    Notify(g_status);
@@ -854,7 +879,7 @@ double OpenRisk()
   }
 
 //+------------------------------------------------------------------+
-//| Size so that a stop-out, costs included, loses InpRiskPercent    |
+//| Size so that a stop-out, costs included, loses the planned risk  |
 //+------------------------------------------------------------------+
 double Lots(const int side, const double entry, const double stop, string &why)
   {
@@ -865,7 +890,7 @@ double Lots(const int side, const double entry, const double stop, string &why)
       why = "could not work out the risk";
       return(0);
      }
-   double money = AccountInfoDouble(ACCOUNT_BALANCE) * InpRiskPercent / 100.0;
+   double money = AccountInfoDouble(ACCOUNT_BALANCE) * RiskNow(side) / 100.0;
    double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
    double least = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
    double lots = MathFloor(money / -loss / step + 0.0000001) * step;

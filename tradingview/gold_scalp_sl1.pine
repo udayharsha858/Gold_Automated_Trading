@@ -5,7 +5,8 @@
 // Levels: D = 2.5 x ATR(200) at the signal. SL1 and TP1 are 1 D from the signal's close, SL2 and TP2 are 2 D.
 // Entry: wait until price touches SL1. The wait ends if TP1 comes first, or after five trading days. One signal at a time.
 // Filter: no trade if, when price touches SL1, the DI lines point against the trade and ADX(14) was 25 or more in the last finished candle.
-//   The same if the 30m and 1h trend both point against it. That signal is then dropped. "ADX and DI for v4" on Uday's chart shows the same values.
+//   That signal is then dropped. While the 30m and 1h trend both point against the trade it has half the size; a setting can skip it instead.
+//   "ADX and DI for v4" on Uday's chart shows the same values.
 // Exit: stop loss 2.1 D from the signal, just beyond SL2. Profit at TP2. After five trading days it closes at the market.
 //   Only the stop loss can close a trade before its first candle ends.
 // The faint lines show the levels of the latest signal, on 5m too, to compare with another indicator. Trades are taken on 15m only.
@@ -80,7 +81,7 @@ levelAtr    = input.float(2.5, "Distance from the signal to SL1 (x ATR 200)", mi
 stopAt      = input.float(2.1, "Stop loss (x that distance, SL2 is 2)", minval = 1.1, step = 0.05, group = RULES, display = display.none)
 withTrend   = input.bool(false, "Only signals with the 30m and 1h trend", group = RULES, tooltip = "About one trade in three days instead of one a day.", display = display.none)
 useDi       = input.bool(true, "Skip when ADX and DI are against the trade", group = RULES, tooltip = "Off gives the plain SL1 rule, which did worse in our test.", display = display.none)
-skipAgainst = input.bool(true, "Skip while the 30m and 1h trend are both against the trade", group = RULES, display = display.none)
+againstRule = input.string("Half the risk", "Trades against the 30m and 1h trend", options = ["Half the risk", "Skip them", "Full risk"], group = RULES, display = display.none)
 adxLevel    = input.float(25, "ADX level", minval = 0, step = 1, group = RULES, display = display.none)
 allowShort  = input.bool(true, "Allow sell trades", group = RULES, display = display.none)
 maxCost     = input.float(8.0, "Skip when costs are over this share of the stop (%, 0 = off)", minval = 0, step = 0.5, group = RULES, tooltip = "Costs are the spread, commission and slippage of the account chosen above.", display = display.none)
@@ -177,6 +178,7 @@ var float sigD = na            // its D
 var int setupBar = 0
 var float stopLevel = na
 var float tradeRisk = na
+var float fullQty = na
 var float tradeQty = na
 var string setupTrend = ""
 var string closeWhy = ""
@@ -228,18 +230,20 @@ if allowed and cheap and free and signal != 0 and (signal == 1 or allowShort) an
     sl1 := sigClose - setup * sigD
     stopLevel := sigClose - setup * stopAt * sigD
     tradeRisk := (stopAt - 1) * sigD
-    tradeQty := math.min(strategy.equity * riskPct / 100 / (tradeRisk + cost), strategy.equity * 10 / close) / syminfo.pointvalue
+    fullQty := math.min(strategy.equity * riskPct / 100 / (tradeRisk + cost), strategy.equity * 10 / close) / syminfo.pointvalue
     setupTrend := trend == setup ? "with" : trend == -setup ? "against" : "unclear"
 if waiting
     id = setup == 1 ? "Buy" : "Sell"
-    words = " at " + str.tostring(sl1, "0.00") + ", stop loss " + str.tostring(stopLevel, "0.00") + ", TP2 " + str.tostring(tp2, "0.00")
-    against = useDi and support == -setup or skipAgainst and trend == -setup
+    words = (againstRule == "Half the risk" and trend == -setup ? " half size, against the trend," : "") + " at " + str.tostring(sl1, "0.00") + ", stop loss " + str.tostring(stopLevel, "0.00") + ", TP2 " + str.tostring(tp2, "0.00")
+    against = useDi and support == -setup or againstRule == "Skip them" and trend == -setup
+    wanted = againstRule == "Half the risk" and trend == -setup ? fullQty / 2 : fullQty
     if against and ordered
         strategy.cancel(id)
         ordered := false
         alert("Gold SL1 DEMO: delete the " + str.upper(id) + " order, the trend or ADX and DI are against it", alert.freq_once_per_bar_close)
-    else if not against and not ordered
+    else if not against and (not ordered or wanted != tradeQty)      // the same order again when only its size changes
         ordered := true
+        tradeQty := wanted
         alert("Gold SL1 DEMO: wait to " + str.upper(id) + words, alert.freq_once_per_bar_close)
         strategy.entry(id, setup == 1 ? strategy.long : strategy.short, qty = tradeQty, limit = sl1, comment = " ", alert_message = "Gold SL1 DEMO: " + str.upper(id) + words)
         strategy.exit(id + " exit", id, stop = stopLevel, comment = " ", alert_message = "Gold SL1 DEMO: trade closed")

@@ -14,7 +14,7 @@ Uday's wish (31 Dec 2026): the 15m SL1 bot must not trade against the trend. Aga
 | Both bots | **checked while the order waits** | +8.9% | 15.0% | 11 | 732 | 45% | 1.07 | +13.4% | 13.2% | 16 | +10.8% | 7.9% | 5 |
 | Both bots | both checks | +11.6% | 16.1% | 11 | 749 | 45% | 1.07 | +14.8% | 15.1% | 16 | +4.9% | 8.9% | 6 |
 
-- **Built: checked while the order waits (v1.40, `InpSkipAgainst`).** Checked only at the signal, 80 of 363 trades since 2022 still opened against the trend,
+- **Built: checked while the order waits (v1.40; since v1.50 the choice "Skip them" of `InpAgainst`, where half the risk is the default).** Checked only at the signal, 80 of 363 trades since 2022 still opened against the trend,
   because the trend turned while the order waited. The order is taken away while the trend is against it and comes back if the trend changes before price touches SL1.
 - **It earned less in 2022-2026** and a little more in 2009-2021. No difference is large enough to prove anything (t of every version is 1.2 or less).
 - **Losing runs do not go away:** 14 to 16 in a row in 2022-2026 with every version. In 2026 alone they were shorter.
