@@ -44,8 +44,8 @@ def test_trend_bot_waits_for_the_sl1_trade(minutes_file, tmp_path):
 def test_sl1_bot_waits_for_the_trend_trade(minutes_file, tmp_path):
     other = beside(tmp_path / "other", A, 0)
     (tmp_path / "off").mkdir()
-    on = run(build(tmp_path, SCALP[2], **OPEN), minutes_file, names=NAMES, NOTES="1", M15="1", OTHER=other)[1]
-    off = run(build(tmp_path / "off", SCALP[2], **OPEN, InpOneTrade="false"), minutes_file, names=NAMES, NOTES="1", M15="1", OTHER=other)[1]
+    on = run(build(tmp_path, SCALP[2], **OPEN, InpSkipAgainst="false"), minutes_file, names=NAMES, NOTES="1", M15="1", OTHER=other)[1]
+    off = run(build(tmp_path / "off", SCALP[2], **OPEN, InpOneTrade="false", InpSkipAgainst="false"), minutes_file, names=NAMES, NOTES="1", M15="1", OTHER=other)[1]
     assert same(B, on, "sl1:")[0] > 0.93 and same(B0, off, "sl1:")[0] > 0.95
     first, last = minutes(A, 0)
     taken = on[(on.exit == 0) & on.note.str.startswith("sl1:")].time.to_numpy()
@@ -54,7 +54,7 @@ def test_sl1_bot_waits_for_the_trend_trade(minutes_file, tmp_path):
 
 
 def test_waiting_order_survives_a_restart(minutes_file, tmp_path):
-    exe = build(tmp_path, SCALP[2], **OPEN, InpUseDi="false")
+    exe = build(tmp_path, SCALP[2], **OPEN, InpUseDi="false", InpSkipAgainst="false")
     a, b = (run(exe, minutes_file, 1, 0, names=NAMES, NOTES="1", M15="1", **more)[1] for more in ({}, {"RESTART": "1"}))
     a, b = (set(x[x.exit == 0].time) for x in (a, b))
     assert len(a) > 20 and len(a & b) >= 0.95 * max(len(a), len(b))

@@ -40,7 +40,8 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True) ->
             at, x = (int(np.searchsorted(m["utc"], v)) for v in row[:2])
             trend_until(at)
             wait = np.arange(j, at + 1)
-            bad = a15["support"][np.searchsorted(a15["end"], t[wait], side="right") - 1] == -s
+            k = np.searchsorted(a15["end"], t[wait], side="right") - 1
+            bad = (a15["support"][k] == -s) | (a15["trend"][k] == -s)
             begin = int(np.flatnonzero(bad)[-1]) + 1 if bad.any() else 0             # the order was last taken away here
             clear = np.ones(len(wait), bool)
             for p, q in reversed(trend_open):

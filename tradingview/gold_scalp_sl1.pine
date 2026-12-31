@@ -5,11 +5,11 @@
 // Levels: D = 2.5 x ATR(200) at the signal. SL1 and TP1 are 1 D from the signal's close, SL2 and TP2 are 2 D.
 // Entry: wait until price touches SL1. The wait ends if TP1 comes first, or after five trading days. One signal at a time.
 // Filter: no trade if, when price touches SL1, the DI lines point against the trade and ADX(14) was 25 or more in the last finished candle.
-//   That signal is then dropped. "ADX and DI for v4" on Uday's chart shows the same values.
+//   The same if the 30m and 1h trend both point against it. That signal is then dropped. "ADX and DI for v4" on Uday's chart shows the same values.
 // Exit: stop loss 2.1 D from the signal, just beyond SL2. Profit at TP2. After five trading days it closes at the market.
 //   Only the stop loss can close a trade before its first candle ends.
 // The faint lines show the levels of the latest signal, on 5m too, to compare with another indicator. Trades are taken on 15m only.
-// The 30m and 1h trend is written on each trade; it does not filter the trades unless you switch that on.
+// The 30m and 1h trend at the signal is written on each trade.
 // Costs: no trade when spread, commission and slippage are over 8% of the stop distance (docs/spread_stop_test_results.md).
 // Costs on the chart: 0.25 per ounce per fill = half of a 0.30 spread plus 0.10 slippage. That is close to BrightFunded's.
 strategy("Gold scalp: SL1 touch (demo only)", overlay = true, initial_capital = 1000000, margin_long = 5, margin_short = 5,
@@ -80,6 +80,7 @@ levelAtr    = input.float(2.5, "Distance from the signal to SL1 (x ATR 200)", mi
 stopAt      = input.float(2.1, "Stop loss (x that distance, SL2 is 2)", minval = 1.1, step = 0.05, group = RULES, display = display.none)
 withTrend   = input.bool(false, "Only signals with the 30m and 1h trend", group = RULES, tooltip = "About one trade in three days instead of one a day.", display = display.none)
 useDi       = input.bool(true, "Skip when ADX and DI are against the trade", group = RULES, tooltip = "Off gives the plain SL1 rule, which did worse in our test.", display = display.none)
+skipAgainst = input.bool(true, "Skip while the 30m and 1h trend are both against the trade", group = RULES, display = display.none)
 adxLevel    = input.float(25, "ADX level", minval = 0, step = 1, group = RULES, display = display.none)
 allowShort  = input.bool(true, "Allow sell trades", group = RULES, display = display.none)
 maxCost     = input.float(8.0, "Skip when costs are over this share of the stop (%, 0 = off)", minval = 0, step = 0.5, group = RULES, tooltip = "Costs are the spread, commission and slippage of the account chosen above.", display = display.none)
@@ -232,11 +233,11 @@ if allowed and cheap and free and signal != 0 and (signal == 1 or allowShort) an
 if waiting
     id = setup == 1 ? "Buy" : "Sell"
     words = " at " + str.tostring(sl1, "0.00") + ", stop loss " + str.tostring(stopLevel, "0.00") + ", TP2 " + str.tostring(tp2, "0.00")
-    against = useDi and support == -setup
+    against = useDi and support == -setup or skipAgainst and trend == -setup
     if against and ordered
         strategy.cancel(id)
         ordered := false
-        alert("Gold SL1 DEMO: delete the " + str.upper(id) + " order, ADX and DI are against it", alert.freq_once_per_bar_close)
+        alert("Gold SL1 DEMO: delete the " + str.upper(id) + " order, the trend or ADX and DI are against it", alert.freq_once_per_bar_close)
     else if not against and not ordered
         ordered := true
         alert("Gold SL1 DEMO: wait to " + str.upper(id) + words, alert.freq_once_per_bar_close)
@@ -327,12 +328,12 @@ nowEntry = holding ? strategy.position_avg_price : waiting ? sl1 : na
 nowStop = active ? stopLevel : na
 usable = chartOk and goldChart
 caution = not usable
-action = not chartOk ? "LEVELS ONLY: trades need 15m" : not goldChart ? "MADE FOR GOLD" : holding ? "HOLD " + word : closing ? "CLOSE NOW" : waiting and not ordered ? "WAIT: ADX and DI against " + word : waiting ? word + " IF PRICE TOUCHES SL1" : dayDone ? "DONE FOR TODAY" : totalStopped ? "STOP: ACCOUNT LOSS LIMIT" : dayStopped ? "STOP: DAY LOSS LIMIT" : not cheap ? "WAIT: costs too high for the stop" : "WAIT for a signal"
+action = not chartOk ? "LEVELS ONLY: trades need 15m" : not goldChart ? "MADE FOR GOLD" : holding ? "HOLD " + word : closing ? "CLOSE NOW" : waiting and not ordered ? "WAIT: trend or DI against " + word : waiting ? word + " IF PRICE TOUCHES SL1" : dayDone ? "DONE FOR TODAY" : totalStopped ? "STOP: ACCOUNT LOSS LIMIT" : dayStopped ? "STOP: DAY LOSS LIMIT" : not cheap ? "WAIT: costs too high for the stop" : "WAIT for a signal"
 actionColor = caution ? warnColor : not active or waiting and not ordered ? color.gray : isUp ? buyColor : sellColor
 advice = "Demo only: this rule is not proven.\n" + (not usable ? "Use a 15m gold chart to trade it." :
      holding ? word + " trade is open. Stop loss " + price(nowStop) + ", profit at TP2 " + price(tp2) + "." :
      closing ? "Five trading days are over: close the trade now." :
-     waiting and not ordered ? "No order now: ADX and DI are against this " + word + ". It is dropped if price touches SL1 " + price(nowEntry) + " like this." :
+     waiting and not ordered ? "No order now: the 30m and 1h trend, or ADX and DI, are against this " + word + ". It is dropped if price touches SL1 " + price(nowEntry) + " like this." :
      waiting ? "Put a " + word + " LIMIT order at SL1 " + price(nowEntry) + ", stop loss " + price(nowStop) + ", profit at " + price(tp2) + ". Delete it if price reaches TP1 " + price(tp1) + " first." :
      not cheap ? "No trade now. Costs are " + str.tostring(costShare, "0.0") + "% of the stop distance, the limit is " + str.tostring(maxCost) + "%." :
      "No trade now. Wait for the next signal.")
