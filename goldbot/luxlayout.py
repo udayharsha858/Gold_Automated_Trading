@@ -100,7 +100,7 @@ def follow_trade(m: dict, a: dict, i: int, s: int, j: int, last: int, exit_: str
             gain, power = (close[k] - p) * s, r[k] if s == 1 else 100 - r[k]
             if exit_ == "move":
                 strong |= power >= 55
-                if gain > COVER and (step[k] == -s or strong and power < 50):
+                if gain > COVER and (step[k] == -s or strong and power < 50) and ("ok" not in a or a["ok"][s][k]):
                     why = "movement weak"
                 elif gain >= R and (p + s * COVER - stop) * s > 0:
                     stop = p + s * COVER
