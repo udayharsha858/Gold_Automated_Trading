@@ -19,6 +19,7 @@ python -m goldbot.points     # stop 10 / target 15 scalping rules, see docs/poin
 python -m goldbot.movement   # hold only while the move continues, see docs/movement_test_results.md
 python -m goldbot.scalp_v2   # second scalping round, see docs/scalp_v2_test_results.md
 python -m goldbot.confluence # features from Uday's chart, see docs/confluence_test_results.md
+python -m goldbot.eq_pullback data/volume.csv.gz # equal highs and lows, CHoCH, Fibonacci pullback, see docs/eq_pullback_test_results.md
 python -m goldbot.trend     # trend following against the breakout draft
 ```
 
