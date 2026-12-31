@@ -7,7 +7,8 @@
 //| Two rules, each with one trade at a time and its own bot id:     |
 //|   trend: signals with the 30m and 1h trend                       |
 //|   other: all other signals. Off unless InpAllSignals is true.    |
-//| A signal is skipped when costs are over 8% of the stop distance. |
+//| A signal is skipped when costs are over 8% of the stop distance, |
+//| or while any gold trade is open on the account.                  |
 //|                                                                  |
 //| DEMO ACCOUNTS ONLY. No profitable edge has been proven.          |
 //| A prop firm's evaluation account can look like a demo account to |
@@ -15,7 +16,7 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.20"
+#property version   "1.30"
 
 #include <Trade/Trade.mqh>
 
@@ -50,10 +51,11 @@ input bool   InpTrailStops    = false;  // A trailing limit stops rising at the 
 input double InpHighest       = 0;      // Trailing: highest balance or equity so far ($, 0 = the bot keeps track)
 input double InpSafety        = 25.0;   // Safety margin: stop this much before each limit (% of the limit)
 input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
-input double InpRiskPercent   = 0.25;   // Risk per trade (% of balance), at most 1
+input double InpRiskPercent   = 0.5;    // Risk per trade (% of balance), at most 1
 input int    InpHoldSeconds   = 60;     // Minimum trade duration (seconds). Only the stop loss or the loss limits close sooner
 
 input group "TRADING RULES"
+input bool   InpOneTrade      = true;   // No new trade while any gold trade is open on the account
 input double InpExtraCost     = 0.28;   // Commission and slippage per ounce, for the lot size ($)
 input double InpMaxCost       = 8.0;    // Skip a trade whose costs are more than this share of its stop (%, 0 = off)
 input bool   InpAllSignals    = false;  // Also trade signals that are not with the 30m and 1h trend (they lost more in our test)
@@ -64,7 +66,7 @@ input int    InpPerDay        = 5;      // Most trades a day, for each rule
 input int    InpServerAhead   = 7;      // Hours the broker's clock is ahead of New York
 
 input group "BOT"
-input bool   InpAutoAtStart   = false;  // Start with auto trading ON
+input bool   InpAutoAtStart   = true;   // Start with auto trading ON
 input bool   InpResetSafety   = false;  // Forget the saved starting balance and highest value and start again from today's balance
 input bool   InpPhoneAlerts   = false;  // Send alerts to the MT5 phone app
 input long   InpMagic         = 20261231; // Bot id of the trend rule, the other rule has 10 more
@@ -363,7 +365,7 @@ string LimitText()
   {
    string daily = (InpDailyLimit > 0) ? StringFormat("%.2f today (firm %.2f)", DailyFloor(true), DailyFloor(false)) : "no daily limit";
    string total = (InpTotalLimit > 0) ? StringFormat("%.2f in total (firm %.2f)", TotalFloor(true), TotalFloor(false)) : "no total limit";
-   return(StringFormat("Equity %.2f. Bot stops at ", AccountInfoDouble(ACCOUNT_EQUITY)) + daily + ", " + total);
+   return(StringFormat("Risk %.2f%% a trade. Equity %.2f. Bot stops at ", InpRiskPercent, AccountInfoDouble(ACCOUNT_EQUITY)) + daily + ", " + total);
   }
 
 // Prop accounts often look like demo accounts to MT5
@@ -757,6 +759,12 @@ void LookForEntry(const datetime now)
       Notify(g_status[g_rule]);
       return;
      }
+   if(InpOneTrade && GoldTradeOpen())
+     {
+      g_status[g_rule] = StringFormat("%s signal skipped: a gold trade is already open", side > 0 ? "BUY" : "SELL");
+      Print(TimeToString(c.ended), " ", g_status[g_rule]);
+      return;
+     }
    Enter(side, c.risk, now, Signs(c, side));
   }
 
@@ -896,6 +904,24 @@ int TradesToday(const datetime now)
          count++;
      }
    return(count);
+  }
+
+//+------------------------------------------------------------------+
+//| Whether a gold trade is open on the account, whichever bot or    |
+//| person opened it. A waiting order is not an open trade           |
+//+------------------------------------------------------------------+
+bool GoldTradeOpen()
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      if(PositionGetTicket(i) == 0)
+         continue;
+      string name = PositionGetString(POSITION_SYMBOL);
+      StringToUpper(name);
+      if(StringFind(name, "XAU") >= 0 || StringFind(name, "GOLD") >= 0)
+         return(true);
+     }
+   return(false);
   }
 
 ulong FindPosition()

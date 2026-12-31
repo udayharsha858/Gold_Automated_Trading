@@ -226,6 +226,8 @@ int main(int c, char **v) {
     int code = OnInit();
     if (code) return code;
     if (c > 8 && g_auto) return 4;       // outside the tester, auto must start OFF
+    std::map<long, int> other;           // OTHER: lines "minute,1" and "minute,-1" when another bot's trade opens and has closed
+    if (getenv("OTHER")) { std::ifstream f(getenv("OTHER")); while (getline(f, line)) { long at; int what; std::stringstream(line) >> at >> x >> what; other[at] = what; } }
     size_t seen = 0;
     while (getline(fb, line)) {
         MqlRates b; std::stringstream(line) >> b.time >> x >> b.open >> x >> b.high >> x >> b.low >> x >> b.close;
@@ -239,7 +241,12 @@ int main(int c, char **v) {
 #endif
         if (b.time < first) continue;
         // A new day: the broker processes the opening price before the bot can react.
+        if (other.count(nowT) && other[nowT] > 0) openAt(1, b.open + spread, 0, 0.01, "another bot", 777);
+        if (other.count(nowT) && other[nowT] < 0) for (size_t i = positions.size(); i-- > 0;) if (positions[i].magic == 777) closeAt(i, b.open, DEAL_REASON_EXPERT);
         tick(b.open, spread, true); why(seen); OnTick(); why(seen);
+#ifdef SCALP
+        if (getenv("RESTART") && nowT % 86400 % 25200 == 0) { OnDeinit(0); if (OnInit()) return 5; }
+#endif
         double balance0 = balance, equity0 = AccountInfoDouble(ACCOUNT_EQUITY); size_t open0 = positions.size();     // what the bot saw at this price
         (void)balance0; (void)equity0; (void)open0;
         bool up = b.high - b.open < b.open - b.low;

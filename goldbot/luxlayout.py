@@ -56,64 +56,82 @@ def features(bars: pd.DataFrame, seconds: int) -> pd.DataFrame:
     return d
 
 
+def signals(m: dict, d: pd.DataFrame, entry: str) -> list:
+    """Each signal in trading hours: index, side, first minute, last minute of the day."""
+    t, ends, day, minute = m["t"], *(d[k].to_numpy() for k in ("end", "day", "minute"))
+    side = np.where((minute >= OPEN) & (minute <= SHUT), d[entry].to_numpy(), 0)
+    out = []
+    for i in np.flatnonzero(side):
+        j, last = int(np.searchsorted(t, ends[i])), int(np.searchsorted(t, day[i] * 86400 + FLAT * 60)) - 1
+        if j < len(t) and t[j] - ends[i] <= 300 and last > j:
+            out.append((i, int(side[i]), j, last))
+    return out
+
+
+def arrays(m: dict, d: pd.DataFrame) -> dict:
+    return {**{k: d[k].to_numpy() for k in ("end", "day", "close", "atr", "R", "rsi", "step", "trace")},
+            "starts": np.append(np.searchsorted(m["t"], d.end), len(m["t"]))}
+
+
+def follow_trade(m: dict, a: dict, i: int, s: int, j: int, last: int, exit_: str, wider: tuple = (0.0, 0.0)) -> tuple:
+    """One trade from its first minute to its exit. Returns the exit minute and the row."""
+    t, o, h, l, c = (m[k] for k in ("t", "open", "high", "low", "close"))
+    ends, close, atr, r, step, trace, starts = (a[k] for k in ("end", "close", "atr", "rsi", "step", "trace", "starts"))
+    p, R = o[j], float(a["R"][i])
+    W = R + wider[0 if s == 1 else 1]
+    stop, goal, why, x, strong = p - s * W, p + s * REWARD * R, "stop loss", None, False
+    good_side, bad_side = (h, l) if s == 1 else (l, h)
+    k, first = i + 1, j
+    while x is None:
+        end = min(int(starts[k]) - 1, last) if k < len(ends) else last
+        for q in range(first, end + 1):
+            if (bad_side[q] - stop) * s <= 0:
+                x, price, limit = q, (min if s == 1 else max)(o[q], stop), False
+                break
+            if exit_ == "target" and t[q] >= t[j] + HOLD and (good_side[q] - goal) * s >= 0:
+                x, price, limit, why = q, goal, True, "target"
+                break
+        if x is not None:
+            break
+        if end >= last or k >= len(ends):
+            x, price, limit, why = last, c[last], False, "end of day"
+            break
+        if end >= first:
+            gain, power = (close[k] - p) * s, r[k] if s == 1 else 100 - r[k]
+            if exit_ == "move":
+                strong |= power >= 55
+                if gain > COVER and (step[k] == -s or strong and power < 50):
+                    why = "movement weak"
+                elif gain >= R and (p + s * COVER - stop) * s > 0:
+                    stop = p + s * COVER
+            elif exit_ == "cross" and (close[k] - close[i]) * s >= 1.5 * atr[k] and power >= 50:
+                why = "exit cross"
+            elif exit_ == "tracer" and trace[k] == -s and trace[k - 1] == s:
+                why = "tracer turned"
+            if why != "stop loss":
+                x, price, limit = end, c[end], False
+                break
+        first, k = max(end + 1, first), k + 1
+    best = max(0.0, ((good_side[j:x] - p) * s).max()) if x > j else 0.0
+    return x, (m["utc"][j], m["utc"][x], a["day"][i], s, p, price, W, limit, best, why, int(t[x] - t[j]))
+
+
+COLUMNS = ["entry_time", "exit_time", "day", "side", "entry", "exit", "R", "limit_out", "best", "why", "held"]
+
+
 def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, wider: tuple = (0.0, 0.0)) -> pd.DataFrame:
     """`wider` moves the stop of buys and of sells further away, in dollars."""
-    t, o, h, l, c = (m[k] for k in ("t", "open", "high", "low", "close"))
-    ends, day, minute, close, atr, R_, r, step, trace = (d[k].to_numpy() for k in ("end", "day", "minute", "close", "atr", "R", "rsi", "step", "trace"))
-    side = np.where((minute >= OPEN) & (minute <= SHUT), d[entry].to_numpy(), 0)
-    starts, rows = np.append(np.searchsorted(t, ends), len(t)), []
-    free, today, count = 0, None, 0
-    for i in np.flatnonzero(side):
-        j, s = int(starts[i]), int(side[i])
-        if j < free or j >= len(t) or t[j] - ends[i] > 300:
+    a, free, today, count, rows = arrays(m, d), 0, None, 0, []
+    for i, s, j, last in signals(m, d, entry):
+        if a["day"][i] != today:
+            today, count = a["day"][i], 0
+        if j < free or count >= PER_DAY:
             continue
-        if day[i] != today:
-            today, count = day[i], 0
-        if count >= PER_DAY:
-            continue
-        last = int(np.searchsorted(t, day[i] * 86400 + FLAT * 60)) - 1
-        if last <= j:
-            continue
-        p, R = o[j], float(R_[i])
-        W = R + wider[0 if s == 1 else 1]
-        stop, goal, why, x, strong = p - s * W, p + s * REWARD * R, "stop loss", None, False
-        good_side, bad_side = (h, l) if s == 1 else (l, h)
-        k, first = i + 1, j
-        while x is None:
-            end = min(int(starts[k]) - 1, last) if k < len(ends) else last
-            for q in range(first, end + 1):
-                if (bad_side[q] - stop) * s <= 0:
-                    x, price, limit = q, (min if s == 1 else max)(o[q], stop), False
-                    break
-                if exit_ == "target" and t[q] >= t[j] + HOLD and (good_side[q] - goal) * s >= 0:
-                    x, price, limit, why = q, goal, True, "target"
-                    break
-            if x is not None:
-                break
-            if end >= last or k >= len(ends):
-                x, price, limit, why = last, c[last], False, "end of day"
-                break
-            if end >= first:
-                gain, power = (close[k] - p) * s, r[k] if s == 1 else 100 - r[k]
-                if exit_ == "move":
-                    strong |= power >= 55
-                    if gain > COVER and (step[k] == -s or strong and power < 50):
-                        why = "movement weak"
-                    elif gain >= R and (p + s * COVER - stop) * s > 0:
-                        stop = p + s * COVER
-                elif exit_ == "cross" and (close[k] - close[i]) * s >= 1.5 * atr[k] and power >= 50:
-                    why = "exit cross"
-                elif exit_ == "tracer" and trace[k] == -s and trace[k - 1] == s:
-                    why = "tracer turned"
-                if why != "stop loss":
-                    x, price, limit = end, c[end], False
-                    break
-            first, k = max(end + 1, first), k + 1
-        best = max(0.0, ((good_side[j:x] - p) * s).max()) if x > j else 0.0
-        rows.append((m["utc"][j], m["utc"][x], day[i], s, p, price, W, limit, best, why, int(t[x] - t[j])))
+        x, row = follow_trade(m, a, i, s, j, last, exit_, wider)
+        rows.append(row)
         count += 1
         free = x + 1
-    return pd.DataFrame(rows, columns=["entry_time", "exit_time", "day", "side", "entry", "exit", "R", "limit_out", "best", "why", "held"])
+    return pd.DataFrame(rows, columns=COLUMNS)
 
 
 def rate(x: pd.DataFrame, cost: str, days: int) -> dict:

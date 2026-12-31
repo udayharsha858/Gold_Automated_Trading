@@ -46,7 +46,7 @@ Tested in the simulated MT5 (`tests/test_mt5_scalp.py`). On real 2009-2026 price
 
 # One week demo test: GoldScalpDipDemo.mq5 (5m) and GoldScalpSl1Demo.mq5 (15m)
 
-Two rules are on, each with its own bot id, one trade at a time and 0.25% risk. **Demo only, none is proven.** Expected from our test at BrightFunded costs, with the 8% cost limit:
+Two rules are on, each with its own bot id, and 0.5% risk a trade (Uday, 31 Dec 2026). **Demo only, none is proven.** Expected from our test at BrightFunded costs, with the 8% cost limit, before the rule of one open trade:
 
 | Rule | Bot, chart | Trades a week in 2026: usual (range) | Won 2024-2026 | Profit factor 2024-2026 | 2009-2026 |
 |---|---|---|---|---|---|
@@ -54,20 +54,31 @@ Two rules are on, each with its own bot id, one trade at a time and 0.25% risk. 
 | SL1 touch, ADX and DI filter | Sl1, 15m | 2 (1 to 4) | 30% | 1.10 | 1.04 |
 | Both together | | 8 (5 to 13) | 44% | 1.10 | 1.06 |
 
-In 2026, eight of ten weeks ended between -0.5% and +1.8%, and half of the weeks made money, so one week shows whether the bots work, not whether the rules earn. The cost limit
+In 2026, eight of ten weeks ended between -0.5% and +1.8% at 0.25% risk (about double at 0.5%), and half of the weeks made money, so one week shows whether the bots work, not whether the rules earn. The cost limit
 was chosen after seeing which years lost, so these numbers are flattering (`docs/spread_stop_test_results.md`).
 
 **Cost limit, since 29 Dec 2026:** a signal is skipped when the broker's spread at that moment plus `InpExtraCost` ($0.28 for commission and slippage) is over 8% of the stop
 distance. With a $0.20 spread the stop must be at least $6.00 away. The chart shows the present share, and the Experts tab lists each skipped signal. `InpMaxCost` = 0 switches it off.
 
-## Set up on a Mac
+**One open trade, since 31 Dec 2026 (v1.30):** no bot opens a trade or places a new order while any gold trade is open on the account, also one of the other bot or one opened by hand.
+An SL1 order that waits already stays and may fill beside a Trend trade. In the test this takes away about one trade in six and leaves the profit factor as it was
+(`docs/one_trade_results.md`). `InpOneTrade` = false switches it off.
+
+## Update a running bot
+
+1. Best with no gold trade open. Copy the new `.mq5` file over the old one in MQL5 > Experts, open it in MetaEditor and press Compile (F7). The bot on the chart restarts by itself.
+2. Look at the chart text: it must say `Risk 0.50% a trade`, and the button `AUTO: ON`. If not, set `InpRiskPercent` and `InpAutoAtStart` with F7. Both are the defaults of v1.30.
+   Settings you changed yourself, such as `InpServerAhead`, are worth checking too: MT5 may put the defaults back.
+3. A limit order that waits is lost in the update from v1.20. From v1.30 the bot puts it back after a restart, unless price touched SL1 or TP1 in between.
+
+## Set up on a Mac or Windows
 
 1. Install MetaTrader 5 from metatrader5.com and log in to a **demo** account of the hedging type, with $50,000 like the prop account. On accounts whose company or server name looks like a
    prop firm (BrightFunded, FTMO, The5ers, or words such as "funded" and "prop") the bots only show signals.
 2. File > Open Data Folder, then MQL5 > Experts. Copy both `.mq5` files there.
 3. Open MetaEditor (F4), open each file and press Compile (F7). It must say 0 errors.
 4. Open two gold charts, one 5m and one 15m. Drag `GoldScalpDipDemo` to the 5m chart and `GoldScalpSl1Demo` to the 15m chart, and allow algo trading in the window that opens.
-5. Turn on Algo Trading at the top, then press the AUTO button on each chart. It starts OFF every time MT5 starts.
+5. Turn on Algo Trading at the top. The AUTO button on each chart starts ON (`InpAutoAtStart`); press it to stop new trades.
 6. The Mac must stay awake with MT5 open. Open trades keep their stop loss at the broker, but nothing else happens while MT5 is closed.
 
 The Other rule is off since 29 Dec 2026, Uday's choice: it lost in each of the years 2022 to 2026 (profit factor 0.84). `InpAllSignals` = true in the Dip bot's settings (F7 on the
@@ -91,7 +102,7 @@ For another firm, copy the values from its rules page.
 | `InpTrailStops`, `InpHighest` | no, 0 | For trailing limits: whether the limit stops rising at the starting balance, and the highest value so far if the account is already in use |
 | `InpSafety` | 25 | The bots stop this share of the limit earlier: at 3% and 6% instead of 4% and 8% |
 | `InpDailyProfit` | 3 | Close the day at this profit, % |
-| `InpRiskPercent` | 0.25 | Risk for each trade, % |
+| `InpRiskPercent` | 0.5 | Risk for each trade, % |
 | `InpHoldSeconds` | 60 | Minimum trade duration. The bot's own exits and the profit target wait for it |
 
 - **Before a trade:** it is refused if the account could then fall to the safety level with every open trade and waiting order on the account at its stop, whichever bot or person placed them.

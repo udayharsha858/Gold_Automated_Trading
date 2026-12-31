@@ -37,7 +37,7 @@ def test_same_trades_as_python(minutes_file, tmp_path, seconds, limit):
 
 
 def test_other_signals_do_not_touch_the_trend_trades(minutes_file, tmp_path):
-    off, on = ({**dict(InpDailyProfit="0", InpDailyLimit="0", InpTotalLimit="0", InpMaxCost="0"), "InpAllSignals": v} for v in ("false", "true"))
+    off, on = ({**dict(InpDailyProfit="0", InpDailyLimit="0", InpTotalLimit="0", InpMaxCost="0", InpOneTrade="false"), "InpAllSignals": v} for v in ("false", "true"))
     names = ["time", "exit", "side", "price", "lots", "pnl", "note"]
     (tmp_path / "off").mkdir(), (tmp_path / "on").mkdir()
     a = run(build(tmp_path / "off", SCALP[1], **off), minutes_file, names=names, NOTES="1")[1]
@@ -58,10 +58,13 @@ def test_other_signals_do_not_touch_the_trend_trades(minutes_file, tmp_path):
 
 def test_locks(minutes_file, tmp_path):
     exe = build(tmp_path, SCALP[1])
+    off = tmp_path / "off"
+    off.mkdir()
+    off = build(off, SCALP[1], InpAutoAtStart="false")
     assert run(exe, minutes_file, demo=0, tester=0)[0] == 1                          # real account
-    assert run(exe, minutes_file, 1, 0, 1e6, "auto_off")[:2] == (0, None)            # auto starts OFF, signals only
+    assert run(off, minutes_file, 1, 0, 1e6, "auto_off")[:2] == (0, None)            # with auto OFF, signals only
     assert run(exe, minutes_file, COMPANY="BrightFunded")[:2] == (0, None)           # prop account: never trades
-    assert run(exe, minutes_file, balance=300)[1] is None                            # too small for 0.01 lot at 0.25%
+    assert run(exe, minutes_file, balance=150)[1] is None                            # too small for 0.01 lot at 0.5%
 
 
 def test_limits(minutes_file, tmp_path):
@@ -81,7 +84,7 @@ def test_record_file(minutes_file, tmp_path):
 
 
 def test_loss_limit_counts_both_rules(minutes_file, tmp_path):
-    x = run(build(tmp_path, SCALP[1], InpTotalLimit="0.8", InpAllSignals="true", InpMaxCost="0"), minutes_file)[1]
+    x = run(build(tmp_path, SCALP[1], InpTotalLimit="0.8", InpAllSignals="true", InpOneTrade="false", InpMaxCost="0"), minutes_file)[1]
     assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993                               # also with two trades open at once
 
 

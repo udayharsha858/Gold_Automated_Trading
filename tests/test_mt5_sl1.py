@@ -36,12 +36,15 @@ def test_same_trades_as_python(minutes_file, tmp_path, entry, limit):
 
 def test_locks(minutes_file, tmp_path):
     exe = build(tmp_path, SCALP[2])
+    off = tmp_path / "off"
+    off.mkdir()
+    off = build(off, SCALP[2], InpAutoAtStart="false")
     assert run(exe, minutes_file, M15="1", demo=0, tester=0)[0] == 1                 # real account
     assert run(exe, minutes_file, NETTING="1", M15="1")[0] == 1                      # trades of two bots would mix
     assert run(exe, minutes_file)[0] == 1                                            # 5m chart
-    assert run(exe, minutes_file, 1, 0, 1e6, "auto_off", M15="1")[:2] == (0, None)   # auto starts OFF, signals only
+    assert run(off, minutes_file, 1, 0, 1e6, "auto_off", M15="1")[:2] == (0, None)   # with auto OFF, signals only
     assert run(exe, minutes_file, COMPANY="BrightFunded", M15="1")[:2] == (0, None)  # prop account: never trades
-    assert run(exe, minutes_file, balance=300, M15="1")[1] is None                   # too small for 0.01 lot at 0.25%
+    assert run(exe, minutes_file, balance=150, M15="1")[1] is None                   # too small for 0.01 lot at 0.5%
 
 
 def test_limits(minutes_file, tmp_path):
@@ -49,7 +52,7 @@ def test_limits(minutes_file, tmp_path):
     x = run(build(tmp_path, SCALP[2], InpTotalLimit="0.8", InpUseDi="false", InpMaxCost="0"), minutes_file, M15="1")[1]
     assert (1e7 + x.pnl.cumsum()).min() >= 1e7 * 0.993 and len(x) < len(every)
     risk = -every[every.exit == 1].pnl.min() / 1e7
-    assert 0.0015 < risk < 0.004                                                     # about 0.25% for a full stop
+    assert 0.003 < risk < 0.008                                                      # about 0.5% for a full stop
 
 
 def test_with_trend_only(minutes_file, tmp_path):

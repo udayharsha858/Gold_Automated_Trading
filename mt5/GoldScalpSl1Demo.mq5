@@ -10,6 +10,8 @@
 //| No order waits while ADX and the DI lines are against the trade. |
 //| If price touches SL1 then, the signal is dropped.                |
 //| A signal is skipped when costs are over 8% of the stop distance. |
+//| No new order is placed while any gold trade is open. An order    |
+//| that waits already stays.                                        |
 //|                                                                  |
 //| DEMO ACCOUNTS ONLY. No profitable edge has been proven.          |
 //| A prop firm's evaluation account can look like a demo account to |
@@ -17,7 +19,7 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.20"
+#property version   "1.30"
 
 #include <Trade/Trade.mqh>
 
@@ -52,10 +54,11 @@ input bool   InpTrailStops    = false;  // A trailing limit stops rising at the 
 input double InpHighest       = 0;      // Trailing: highest balance or equity so far ($, 0 = the bot keeps track)
 input double InpSafety        = 25.0;   // Safety margin: stop this much before each limit (% of the limit)
 input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
-input double InpRiskPercent   = 0.25;   // Risk per trade (% of balance), at most 1
+input double InpRiskPercent   = 0.5;    // Risk per trade (% of balance), at most 1
 input int    InpHoldSeconds   = 60;     // Minimum trade duration (seconds). Only the stop loss or the loss limits close sooner
 
 input group "TRADING RULES"
+input bool   InpOneTrade      = true;   // No new trade while any gold trade is open on the account
 input double InpExtraCost     = 0.28;   // Commission and slippage per ounce, for the lot size ($)
 input double InpMaxCost       = 8.0;    // Skip a trade whose costs are more than this share of its stop (%, 0 = off)
 input double InpStretch       = 1.17;   // Signal: distance from the 7-candle average (ATR 14)
@@ -67,7 +70,7 @@ input bool   InpWithTrend     = false;  // Only signals with the 30m and 1h tren
 input int    InpMostCandles   = 460;    // Give up after this many 15m candles (460 = five trading days)
 
 input group "BOT"
-input bool   InpAutoAtStart   = false;  // Start with auto trading ON
+input bool   InpAutoAtStart   = true;   // Start with auto trading ON
 input bool   InpResetSafety   = false;  // Forget the saved starting balance and highest value and start again from today's balance
 input bool   InpPhoneAlerts   = false;  // Send alerts to the MT5 phone app
 input long   InpMagic         = 20261232; // Bot id
@@ -193,7 +196,8 @@ void OnDeinit(const int reason)
    Comment("");
    ulong order = FindOrder();
    if(order != 0)
-      g_trade.OrderDelete(order);                      // no waiting order without the bot to watch it
+      if(g_trade.OrderDelete(order))                   // no waiting order without the bot to watch it
+         GlobalVariableSet(g_sentName, 0);             // it comes back after a restart if price has not touched SL1
    // The stop loss of an open trade stays at the broker.
   }
 
@@ -344,7 +348,7 @@ string LimitText()
   {
    string daily = (InpDailyLimit > 0) ? StringFormat("%.2f today (firm %.2f)", DailyFloor(true), DailyFloor(false)) : "no daily limit";
    string total = (InpTotalLimit > 0) ? StringFormat("%.2f in total (firm %.2f)", TotalFloor(true), TotalFloor(false)) : "no total limit";
-   return(StringFormat("Equity %.2f. Bot stops at ", AccountInfoDouble(ACCOUNT_EQUITY)) + daily + ", " + total);
+   return(StringFormat("Risk %.2f%% a trade. Equity %.2f. Bot stops at ", InpRiskPercent, AccountInfoDouble(ACCOUNT_EQUITY)) + daily + ", " + total);
   }
 
 // Prop accounts often look like demo accounts to MT5
@@ -432,8 +436,8 @@ void Watch(const datetime now)
      {
       if(d[i].time < signal)
          continue;
-      if(order == 0 && d[i].time < ended && ((side > 0) ? sl1 - d[i].low : d[i].high - sl1) >= 0)
-         why = "SL1 touched while ADX and DI were against it, skipped";
+      if(order == 0 && d[i].time + 60 <= now && ((side > 0) ? sl1 - d[i].low : d[i].high - sl1) >= 0)
+         why = "SL1 touched while no order was allowed, skipped";
       else if(((side > 0) ? d[i].high - tp1 : tp1 - d[i].low) >= 0)
          why = "TP1 came before SL1, cancelled";
      }
@@ -466,12 +470,13 @@ void Watch(const datetime now)
       return;
      }
    g_doneCandle = ended;                               // one signal at a time
-   if(against)
+   if(against || (order == 0 && TradeBlocks(side)))
      {
       double price = (side > 0) ? SymbolInfoDouble(_Symbol, SYMBOL_BID) : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
       if((price - sl1) * side <= 0)
          GlobalVariableSet(g_sideName, 0);
-      g_status = StringFormat("WAIT: ADX and DI are against this %s", side > 0 ? "BUY" : "SELL");
+      if(against)
+         g_status = StringFormat("WAIT: ADX and DI are against this %s", side > 0 ? "BUY" : "SELL");
       return;
      }
    if(order == 0)
@@ -716,7 +721,18 @@ void Enter(const int side, const ChartState &c, const string trend)
       Notify(g_status);
       return;
      }
+   if(TradeBlocks(side))
+      return;
    Place(side);
+  }
+
+// While another gold trade is open the signal waits without an order
+bool TradeBlocks(const int side)
+  {
+   if(!InpOneTrade || !GoldTradeOpen())
+      return(false);
+   g_status = StringFormat("WAIT: a gold trade is open, no %s order now", side > 0 ? "BUY" : "SELL");
+   return(true);
   }
 
 //+------------------------------------------------------------------+
@@ -841,6 +857,24 @@ double Lots(const int side, const double entry, const double stop, string &why)
       return(0);
      }
    return(NormalizeDouble(lots, 8));
+  }
+
+//+------------------------------------------------------------------+
+//| Whether a gold trade is open on the account, whichever bot or    |
+//| person opened it. A waiting order is not an open trade           |
+//+------------------------------------------------------------------+
+bool GoldTradeOpen()
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      if(PositionGetTicket(i) == 0)
+         continue;
+      string name = PositionGetString(POSITION_SYMBOL);
+      StringToUpper(name);
+      if(StringFind(name, "XAU") >= 0 || StringFind(name, "GOLD") >= 0)
+         return(true);
+     }
+   return(false);
   }
 
 ulong FindPosition()
