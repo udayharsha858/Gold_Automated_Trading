@@ -8,6 +8,7 @@
 //| SL2), profit at 2 D on the other side (TP2). The order is        |
 //| cancelled when price reaches TP1 first.                          |
 //| No order waits while ADX and the DI lines are against the trade. |
+//| The same while the 30m and 1h trend are both against the trade.  |
 //| If price touches SL1 then, the signal is dropped.                |
 //| A signal is skipped when costs are over 8% of the stop distance. |
 //| No new order is placed while any gold trade is open. An order    |
@@ -19,7 +20,7 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.30"
+#property version   "1.40"
 
 #include <Trade/Trade.mqh>
 
@@ -66,6 +67,7 @@ input double InpLevelAtr      = 2.5;    // D, the distance from the signal to SL
 input double InpStopAt        = 2.1;    // Stop loss (x D, SL2 is 2)
 input bool   InpUseDi         = true;   // No trade when ADX and the DI lines are against it at SL1
 input double InpAdxLevel      = 25.0;   // ADX level from which the DI lines count
+input bool   InpSkipAgainst   = true;   // No trade while the 30m and 1h trend are both against it
 input bool   InpWithTrend     = false;  // Only signals with the 30m and 1h trend
 input int    InpMostCandles   = 460;    // Give up after this many 15m candles (460 = five trading days)
 
@@ -103,6 +105,7 @@ string   g_record = "";
 datetime g_lastLook = 0;
 datetime g_supportEnd = 0;
 int      g_support = 0;
+int      g_trend = 0;                    // side of the 30m and 1h trend, 0 when they do not agree
 datetime g_nextSync = 0;
 datetime g_doneCandle = 0;
 bool     g_wasBusy = false;
@@ -417,7 +420,7 @@ bool TooOld(const datetime signal)
 //+------------------------------------------------------------------+
 //| A signal is waiting for SL1. It ends when TP1 comes first, when  |
 //| SL1 is touched without an order, or when it is too old. The order|
-//| is taken away while ADX and the DI lines are against it.         |
+//| is taken away while ADX and DI, or the trend, are against it.    |
 //+------------------------------------------------------------------+
 void Watch(const datetime now)
   {
@@ -448,12 +451,14 @@ void Watch(const datetime now)
    if(why == "" && ended != g_supportEnd)
      {
       ChartState c;
-      if(!ReadChart(now, 0, c))
+      if(!ReadChart(now, 0, c) || !ReadTrend(c.ended))
          return;
       g_support = c.support;
+      GlobalVariableSet(g_noteName, g_trend * side);
       g_supportEnd = c.ended;
      }
-   bool against = (InpUseDi && g_support == -side);
+   string reason = Against(side);
+   bool against = (reason != "");
    if(order != 0 && (why != "" || against) && !g_trade.OrderDelete(order))
      {
       g_status = "Change refused: " + g_trade.ResultRetcodeDescription();
@@ -476,7 +481,7 @@ void Watch(const datetime now)
       if((price - sl1) * side <= 0)
          GlobalVariableSet(g_sideName, 0);
       if(against)
-         g_status = StringFormat("WAIT: ADX and DI are against this %s", side > 0 ? "BUY" : "SELL");
+         g_status = StringFormat("WAIT, no %s order now: ", side > 0 ? "BUY" : "SELL") + reason;
       return;
      }
    if(order == 0)
@@ -639,16 +644,14 @@ void LookForEntry(const datetime now)
          g_status = "Waiting for price history";
       return;
      }
-   int side30 = 0, side60 = 0;
-   if(!BigTrend(PERIOD_M30, c.ended, side30) || !BigTrend(PERIOD_H1, c.ended, side60))
+   if(!ReadTrend(c.ended))
      {
       g_status = "Waiting for 30m and 1h price history";
       return;
      }
    g_doneCandle = c.ended;
    bool costly = TooCostly((InpStopAt - 1.0) * c.size);
-   g_trendText = "30m " + Word(side30) + ", 1h " + Word(side60);
-   int trend = (side30 == side60) ? side30 : 0;
+   int trend = g_trend;
    int side = (c.away < -InpStretch && c.awayBefore >= -InpStretch) ? 1 : (c.away > InpStretch && c.awayBefore <= InpStretch) ? -1 : 0;
    if(side == 0)
      {
@@ -697,6 +700,16 @@ bool TooCostly(const double distance)
    return(InpMaxCost > 0 && share > InpMaxCost);
   }
 
+bool ReadTrend(const datetime at)
+  {
+   int side30 = 0, side60 = 0;
+   if(!BigTrend(PERIOD_M30, at, side30) || !BigTrend(PERIOD_H1, at, side60))
+      return(false);
+   g_trend = (side30 == side60) ? side30 : 0;
+   g_trendText = "30m " + Word(side30) + ", 1h " + Word(side60);
+   return(true);
+  }
+
 string Word(const int side)
   {
    return(side > 0 ? "up" : side < 0 ? "down" : "unclear");
@@ -715,15 +728,26 @@ void Enter(const int side, const ChartState &c, const string trend)
    GlobalVariableSet(g_sentName, 0);
    if(g_auto)
       GlobalVariableSet(g_sideName, side);
-   if(InpUseDi && c.support == -side)
+   string reason = Against(side);
+   if(reason != "")
      {
-      g_status = StringFormat("%s signal, but ADX and DI are against it. No order now", side > 0 ? "BUY" : "SELL");
+      g_status = StringFormat("%s signal, no order now: ", side > 0 ? "BUY" : "SELL") + reason;
       Notify(g_status);
       return;
      }
    if(TradeBlocks(side))
       return;
    Place(side);
+  }
+
+// Why no order may wait now, empty when it may
+string Against(const int side)
+  {
+   if(InpSkipAgainst && g_trend == -side)
+      return("the 30m and 1h trend are against it");
+   if(InpUseDi && g_support == -side)
+      return("ADX and DI are against it");
+   return("");
   }
 
 // While another gold trade is open the signal waits without an order

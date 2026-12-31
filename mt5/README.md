@@ -60,6 +60,9 @@ was chosen after seeing which years lost, so these numbers are flattering (`docs
 **Cost limit, since 29 Dec 2026:** a signal is skipped when the broker's spread at that moment plus `InpExtraCost` ($0.28 for commission and slippage) is over 8% of the stop
 distance. With a $0.20 spread the stop must be at least $6.00 away. The chart shows the present share, and the Experts tab lists each skipped signal. `InpMaxCost` = 0 switches it off.
 
+**No trades against the trend, since 31 Dec 2026 (Sl1 bot v1.40):** while 30m and 1h both point against a signal, no order waits for it. A waiting order is taken away and comes back if the trend changes
+before price touches SL1. `InpSkipAgainst` = false switches it off. It earned less in 2022-2026 and more in 2009-2021 (`docs/no_against_results.md`).
+
 **One open trade, since 31 Dec 2026 (v1.30):** no bot opens a trade or places a new order while any gold trade is open on the account, also one of the other bot or one opened by hand.
 An SL1 order that waits already stays and may fill beside a Trend trade. In the test this takes away about one trade in six and leaves the profit factor as it was
 (`docs/one_trade_results.md`). `InpOneTrade` = false switches it off.

@@ -12,7 +12,7 @@ from .points import load_m1
 from .spread_stop import cheap
 
 
-def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True) -> tuple[pd.DataFrame, pd.DataFrame]:
+def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, manage=None) -> tuple[pd.DataFrame, pd.DataFrame]:
     a5, a15, t = lux.arrays(m, d5), sl1.arrays(d15), m["t"]
     trend, touch, trend_open, touch_open = [], [], [], []
     queue, today, count, free5, free15 = lux.signals(m, d5, "dip"), None, 0, 0, 0
@@ -36,11 +36,14 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True) ->
         if j < free15:
             continue
         done, row = sl1.one(m, a15, i, s, j, last, "di", "tp2")
+        if manage and row:                                                                # another exit for SL1 trades
+            done, row = manage(row, last)
         if row:
             at, x = (int(np.searchsorted(m["utc"], v)) for v in row[:2])
             trend_until(at)
             wait = np.arange(j, at + 1)
-            bad = a15["support"][np.searchsorted(a15["end"], t[wait], side="right") - 1] == -s
+            k = np.searchsorted(a15["end"], t[wait], side="right") - 1
+            bad = (a15["support"][k] == -s) | (a15["trend"][k] == -s)
             begin = int(np.flatnonzero(bad)[-1]) + 1 if bad.any() else 0             # the order was last taken away here
             clear = np.ones(len(wait), bool)
             for p, q in reversed(trend_open):
