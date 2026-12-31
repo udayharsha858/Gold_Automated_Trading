@@ -73,8 +73,8 @@ def arrays(m: dict, d: pd.DataFrame) -> dict:
             "starts": np.append(np.searchsorted(m["t"], d.end), len(m["t"]))}
 
 
-def follow_trade(m: dict, a: dict, i: int, s: int, j: int, last: int, exit_: str, wider: tuple = (0.0, 0.0)) -> tuple:
-    """One trade from its first minute to its exit. Returns the exit minute and the row."""
+def follow_trade(m: dict, a: dict, i: int, s: int, j: int, last: int, exit_: str, wider: tuple = (0.0, 0.0), pause: np.ndarray | None = None) -> tuple:
+    """One trade from its first minute to its exit. Returns the exit minute and the row. No change to the trade in a minute marked in `pause`."""
     t, o, h, l, c = (m[k] for k in ("t", "open", "high", "low", "close"))
     ends, close, atr, r, step, trace, starts = (a[k] for k in ("end", "close", "atr", "rsi", "step", "trace", "starts"))
     p, R = o[j], float(a["R"][i])
@@ -96,7 +96,7 @@ def follow_trade(m: dict, a: dict, i: int, s: int, j: int, last: int, exit_: str
         if end >= last or k >= len(ends):
             x, price, limit, why = last, c[last], False, "end of day"
             break
-        if end >= first:
+        if end >= first and (pause is None or not pause[end + 1]):
             gain, power = (close[k] - p) * s, r[k] if s == 1 else 100 - r[k]
             if exit_ == "move":
                 strong |= power >= 55

@@ -68,7 +68,7 @@ template <class T> T raw(T v) { return v; }
 template <class... A> string StringFormat(const char *f, const A &...a) { char b[512]; snprintf(b, 512, f, raw(a)...); return b; }
 template <class... A> void Print(const A &...a) { (std::cerr << ... << a) << "\n"; }
 template <class... A> void Alert(const A &...a) { std::cerr << "ALERT "; (std::cerr << ... << a) << "\n"; }
-template <class... A> void Comment(const A &...) {}
+template <class... A> void Comment(const A &...a) { if (getenv("SHOW")) { std::cerr << "SHOW "; (std::cerr << ... << a) << "\n"; } }
 FILE *record = nullptr;      // the file named in RECORD stands in for MQL5/Files
 int FileOpen(const string &, int) { const char *p = getenv("RECORD"); record = p ? fopen(p, "a+") : nullptr; return record ? 1 : INVALID_HANDLE; }
 void FileSeek(int, long, int) { fseek(record, 0, SEEK_END); }
@@ -170,27 +170,53 @@ void closeAt(size_t i, double price, long reason) {
     balance += profit; positions.erase(positions.begin() + i);
     deals.push_back({nowT, DEAL_ENTRY_OUT, price, q.lots, profit, q.side, q.id, reason, "", q.magic});
 }
+void sent() { if (getenv("LOG")) std::cerr << "SENT " << nowT << "\n"; }     // each thing the bot asks of the broker
 struct CTrade {
     void SetExpertMagicNumber(ulong m) { tradeMagic = m; }
     void SetTypeFillingBySymbol(const string &) {}
     string ResultRetcodeDescription() { return "simulated refusal"; }
-    bool put(int s, double lots, double level, double sl) { ord.on = true; ord.side = s; ord.level = level; ord.sl = sl; ord.lots = lots; ord.limit = false; ord.note = ""; ord.magic = tradeMagic; return true; }
+    bool put(int s, double lots, double level, double sl) { sent(); ord.on = true; ord.side = s; ord.level = level; ord.sl = sl; ord.lots = lots; ord.limit = false; ord.note = ""; ord.magic = tradeMagic; return true; }
     bool rest(int s, double lots, double level, double sl, const string &note) { put(s, lots, level, sl); ord.limit = true; ord.note = note; return true; }
     bool BuyLimit(double l, double p, const string &, double sl, double, int, int, const string &note) { return p < ask && rest(1, l, p, sl, note); }
     bool SellLimit(double l, double p, const string &, double sl, double, int, int, const string &note) { return p > bid && rest(-1, l, p, sl, note); }
     bool BuyStop(double l, double p, const string &, double sl, double, int, int, const char *) { return p > ask && put(1, l, p, sl); }
     bool SellStop(double l, double p, const string &, double sl, double, int, int, const char *) { return p < bid && put(-1, l, p, sl); }
-    bool Buy(double l, const string &, double, double sl, double, const string &note) { openAt(1, ask, sl, l, note, tradeMagic); return true; }
-    bool Sell(double l, const string &, double, double sl, double, const string &note) { openAt(-1, bid, sl, l, note, tradeMagic); return true; }
-    bool OrderDelete(ulong) { ord.on = false; return true; }
+    bool Buy(double l, const string &, double, double sl, double, const string &note) { sent(); openAt(1, ask, sl, l, note, tradeMagic); return true; }
+    bool Sell(double l, const string &, double, double sl, double, const string &note) { sent(); openAt(-1, bid, sl, l, note, tradeMagic); return true; }
+    bool OrderDelete(ulong) { sent(); ord.on = false; return true; }
     int find(ulong t) { for (size_t i = 0; i < positions.size(); i++) if (positions[i].id == (long)t) return i; std::cerr << "no such position\n"; exit(3); }
-    bool PositionClose(ulong t) { int i = find(t); closeAt(i, positions[i].side > 0 ? bid : ask, DEAL_REASON_EXPERT); return true; }
-    bool PositionModify(ulong t, double sl, double tp) {
+    bool PositionClose(ulong t) { sent(); int i = find(t); closeAt(i, positions[i].side > 0 ? bid : ask, DEAL_REASON_EXPERT); return true; }
+    bool PositionModify(ulong t, double sl, double tp) {sent(); 
         auto &q = positions[find(t)];
         if ((sl - q.sl) * q.side < 0) { std::cerr << "stop moved backwards\n"; exit(3); }
         q.sl = sl; q.tp = tp; return true;
     }
 };
+
+// The economic calendar: NEWS names a file with lines "time,importance,code" or "time,importance,code,currency". NEWS=none is a calendar that cannot be read
+enum { CALENDAR_TIMEMODE_DATETIME, CALENDAR_TIMEMODE_DATE, CALENDAR_TIMEMODE_NOTIME, CALENDAR_TYPE_EVENT, CALENDAR_TYPE_HOLIDAY,
+       CALENDAR_IMPORTANCE_NONE = 0, CALENDAR_IMPORTANCE_LOW, CALENDAR_IMPORTANCE_MODERATE, CALENDAR_IMPORTANCE_HIGH };
+struct MqlCalendarValue { ulong event_id; datetime time; };
+struct MqlCalendarEvent { int type = CALENDAR_TYPE_EVENT, time_mode = CALENDAR_TIMEMODE_DATETIME, importance; string event_code, name; };
+struct Release { long time; int importance; string code, currency = "USD"; };
+std::vector<Release> releases;
+int lastError = 0;
+ulong GetTickCount64() { return nowT * 1000; }
+datetime TimeTradeServer() { return nowT; }
+void ResetLastError() { lastError = 0; }
+int GetLastError() { return lastError; }
+void StringToLower(string &s) { for (auto &c : s) c = tolower(c); }
+int StringSplit(const string &s, char by, std::vector<string> &out) { out.clear(); std::stringstream in(s); string part; while (getline(in, part, by)) out.push_back(part); return out.size(); }
+void StringTrimLeft(string &s) { s.erase(0, s.find_first_not_of(" ")); }
+void StringTrimRight(string &s) { s.erase(s.find_last_not_of(" ") + 1); }
+template <class T> int ArraySize(const std::vector<T> &v) { return v.size(); }
+template <class T> int ArrayResize(std::vector<T> &v, int n) { v.resize(n); return n; }
+int CalendarValueHistory(std::vector<MqlCalendarValue> &out, datetime from, datetime to, const char *, const string &money) {
+    if (releases.empty()) { lastError = 5401; return -1; }
+    for (size_t i = 0; i < releases.size(); i++) if (releases[i].time >= from && releases[i].time <= to && (money == "" || money == releases[i].currency)) out.push_back({i, releases[i].time});
+    return out.size();
+}
+bool CalendarEventById(ulong id, MqlCalendarEvent &e) { e.importance = releases[id].importance; e.event_code = e.name = releases[id].code; return true; }
 
 #include "bot.inc"
 
@@ -223,6 +249,7 @@ int main(int c, char **v) {
     if (getenv("M15")) _Period = PERIOD_M15;
     if (getenv("COMPANY")) company = getenv("COMPANY");
 #endif
+    if (getenv("NEWS")) { std::ifstream f(getenv("NEWS")); while (getline(f, line)) { Release r; std::stringstream(line) >> r.time >> x >> r.importance >> x >> r.code; if (size_t cut = r.code.find(","); cut != string::npos) { r.currency = r.code.substr(cut + 1); r.code.resize(cut); } releases.push_back(r); } }
     int code = OnInit();
     if (code) return code;
     if (c > 8 && g_auto) return 4;       // outside the tester, auto must start OFF

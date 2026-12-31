@@ -30,6 +30,7 @@ def build(folder: Path, timeframe="1D", **inputs) -> Path:
     src = re.sub(r"^input group .*$", "", src, flags=re.M)
     src = re.sub(r"^input |^#property.*$", "", src, flags=re.M)
     src = re.sub(r"MqlRates (\w)\[\];", r"std::vector<MqlRates> \1;", src)
+    src = re.sub(r"^( *)(MqlCalendarValue|datetime|string)( +)(\w+)\[\];", r"\1std::vector<\2> \4;", src, flags=re.M)
     src = src.replace("const MqlRates &d[]", "const std::vector<MqlRates> &d")
     struct = re.search(r"^struct ChartState.*?^  \};", src, flags=re.M | re.S)
     head = struct.group() if struct else ""

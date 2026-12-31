@@ -12,7 +12,9 @@ from .points import load_m1
 from .spread_stop import cheap
 
 
-def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True) -> tuple[pd.DataFrame, pd.DataFrame]:
+def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, pause: np.ndarray | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    # pause: for each minute, True when nothing may be placed or changed (news). An order that waits stays and may fill
+    pause = np.zeros(len(m["t"]), bool) if pause is None else pause
     a5, a15, t = lux.arrays(m, d5), sl1.arrays(d15), m["t"]
     trend, touch, trend_open, touch_open = [], [], [], []
     queue, today, count, free5, free15 = lux.signals(m, d5, "dip"), None, 0, 0, 0
@@ -25,9 +27,9 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True) ->
             at_queue += 1
             if a5["day"][i] != today:
                 today, count = a5["day"][i], 0
-            if j < free5 or count >= lux.PER_DAY or rule and any(p < j <= q for p, q in touch_open[-2:]):
+            if pause[j] or j < free5 or count >= lux.PER_DAY or rule and any(p < j <= q for p, q in touch_open[-2:]):
                 continue
-            x, row = lux.follow_trade(m, a5, i, s, j, last, "move")
+            x, row = lux.follow_trade(m, a5, i, s, j, last, "move", pause=pause)
             trend.append(row)
             trend_open.append((j, x))
             count, free5 = count + 1, x + 1
@@ -42,13 +44,15 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True) ->
             wait = np.arange(j, at + 1)
             k = np.searchsorted(a15["end"], t[wait], side="right") - 1
             bad = (a15["support"][k] == -s) | (a15["trend"][k] == -s)
+            bad &= ~pause[wait]
             begin = int(np.flatnonzero(bad)[-1]) + 1 if bad.any() else 0             # the order was last taken away here
             clear = np.ones(len(wait), bool)
             for p, q in reversed(trend_open):
                 if q < j:
                     break
                 clear[(wait >= p) & (wait <= q)] = False
-            if rule and not clear[begin:].any():
+            clear = (clear | (not rule)) & ~pause[wait]
+            if not clear[begin:].any():
                 done, row = at + 1, None                                              # touched while no order could be placed
             else:
                 touch.append(row)

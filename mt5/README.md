@@ -68,6 +68,24 @@ bots, half the risk gave +24.5% with a deepest fall of 10.6%, full risk +24.6% w
 An SL1 order that waits already stays and may fill beside a Trend trade. In the test this takes away about one trade in six and leaves the profit factor as it was
 (`docs/one_trade_results.md`). `InpOneTrade` = false switches it off.
 
+**News, since 31 Dec 2026 (both bots v1.60):** from 5 minutes before to 5 minutes after high impact US news no bot opens a trade or places an order, and an open trade is not changed. Its stop and target stay at the
+broker, and the loss limits of the account still work. An SL1 order that waits already stays and may fill. The times come from MT5's own calendar, so no web address has to be allowed. The chart shows the next news.
+The strategy tester has no calendar, so there is no pause there. Test and comparison with Forex Factory: `docs/news_pause_results.md`. The settings are the same in both bots:
+
+| Setting | Choices, the default first |
+|---|---|
+| `InpNewsPause` | true, false |
+| `InpNewsLevel` | high impact only; high and medium; all |
+| `InpNewsCurrencies` | USD; any list such as `USD,EUR`; `ALL` |
+| `InpNewsBefore`, `InpNewsAfter` | 5 and 5 minutes, 0 to 120 |
+| `InpNewsNew` | no new trades; trade as usual |
+| `InpNewsOpen` | no changes; manage as usual; close before the news (not before the minimum trade duration) |
+| `InpNewsOrder` | leave the waiting limit order; remove it and put it back afterwards (15m bot only) |
+| `InpNewsUnknown` | if the calendar cannot be read: trade as usual with a warning; no new trades and no waiting orders |
+
+BrightFunded's rule for **funded** accounts is stricter than the defaults: a limit order that fills, and a stop or target that is hit, inside those 10 minutes count too, and the profit of that trade is taken away
+(help.brightfunded.com, article 9241694, read 31 Dec 2026). The challenge phases have no news rule. For a funded account use "close before the news" and "remove".
+
 ## Update a running bot
 
 1. Best with no gold trade open. Copy the new `.mq5` file over the old one in MQL5 > Experts, open it in MetaEditor and press Compile (F7). The bot on the chart restarts by itself.

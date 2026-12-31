@@ -8,7 +8,9 @@
 //|   trend: signals with the 30m and 1h trend                       |
 //|   other: all other signals. Off unless InpAllSignals is true.    |
 //| A signal is skipped when costs are over 8% of the stop distance, |
-//| or while any gold trade is open on the account.                  |
+//| or while any gold trade is open on the account, or from 5 minutes|
+//| before to 5 minutes after high impact US news. An open trade is  |
+//| not changed then either; its stop stays at the broker.           |
 //|                                                                  |
 //| DEMO ACCOUNTS ONLY. No profitable edge has been proven.          |
 //| A prop firm's evaluation account can look like a demo account to |
@@ -16,9 +18,37 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.30"
+#property version   "1.60"
 
 #include <Trade/Trade.mqh>
+
+enum ENUM_NEWS_LEVEL
+  {
+   NEWS_HIGH,      // High impact only (red folder)
+   NEWS_MEDIUM,    // High and medium impact
+   NEWS_ALL        // All news
+  };
+enum ENUM_NEWS_NEW
+  {
+   NEW_BLOCK,      // No new trades
+   NEW_ALLOW       // Trade as usual
+  };
+enum ENUM_NEWS_OPEN
+  {
+   OPEN_LEAVE,     // No changes, stop and target stay at the broker
+   OPEN_MANAGE,    // Manage as usual
+   OPEN_CLOSE      // Close before the news
+  };
+enum ENUM_NEWS_ORDER
+  {
+   ORDER_LEAVE,    // Leave it, it may fill
+   ORDER_REMOVE    // Remove it and put it back afterwards
+  };
+enum ENUM_NEWS_UNKNOWN
+  {
+   UNKNOWN_TRADE,  // Trade as usual, with a warning
+   UNKNOWN_BLOCK   // No new trades and no waiting orders
+  };
 
 enum ENUM_DAY_FROM
   {
@@ -65,6 +95,17 @@ input double InpCover         = 0.50;   // Profit per ounce that pays for the co
 input int    InpPerDay        = 5;      // Most trades a day, for each rule
 input int    InpServerAhead   = 7;      // Hours the broker's clock is ahead of New York
 
+input group "NEWS (from the MT5 calendar)"
+input bool   InpNewsPause     = true;   // News pause ON or OFF
+input ENUM_NEWS_LEVEL InpNewsLevel = NEWS_HIGH;   // Which news counts
+input string InpNewsCurrencies = "USD"; // Currencies, separated by commas (ALL = every currency)
+input int    InpNewsBefore    = 5;      // Pause starts this many minutes before the news (0 to 120)
+input int    InpNewsAfter     = 5;      // Pause ends this many minutes after the news (0 to 120)
+input ENUM_NEWS_NEW InpNewsNew = NEW_BLOCK;       // New trades during the pause
+input ENUM_NEWS_OPEN InpNewsOpen = OPEN_LEAVE;    // Open trades during the pause
+input ENUM_NEWS_ORDER InpNewsOrder = ORDER_LEAVE; // Waiting limit order during the pause (only the 15m bot has one)
+input ENUM_NEWS_UNKNOWN InpNewsUnknown = UNKNOWN_TRADE; // If the MT5 calendar cannot be read
+
 input group "BOT"
 input bool   InpAutoAtStart   = true;   // Start with auto trading ON
 input bool   InpResetSafety   = false;  // Forget the saved starting balance and highest value and start again from today's balance
@@ -97,7 +138,17 @@ bool     g_wasOpen[2];
 int      g_rule = 0;                     // the rule being handled: 0 trend, 1 other
 int      g_rules = 1;
 
+datetime g_newsTime[];                   // news from the MT5 calendar, oldest first
+string   g_newsName[];
+datetime g_newsRead = 0;                 // when the calendar was last read well, 0 for never
+ulong    g_newsNext = 0;                 // when to read it again, in seconds of the computer's own clock
+ulong    g_newsStart = 0;                // when the bot first tried
+bool     g_newsWarned = false;
+
 const string BUTTON = "GoldScalpDipAuto";
+const bool LIMIT_ORDERS = false;        // whether this bot uses waiting limit orders
+const int NEWS_DAYS = 8;                 // days of news read ahead
+const int NEWS_LEAD = 15;                // seconds the pause starts early, so that a waiting order is gone in time
 const int LATE = 120;                    // a signal older than this many seconds is skipped
 const int DAY = 86400;
 const int HISTORY = 2000;                // chart candles read, enough for the slow averages to settle
@@ -135,7 +186,8 @@ int OnInit()
    if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpMaxCost < 0 || InpDailyProfit < 0 || InpStartBalance < 0 || InpHighest < 0 ||
       InpDailyLimit < 0 || InpDailyLimit >= 100 || InpTotalLimit < 0 || InpTotalLimit >= 100 || InpSafety < 0 || InpSafety >= 100 ||
       InpResetHour < 0 || InpResetHour > 23 || InpResetMinute < 0 || InpResetMinute > 59 ||
-      InpStretch <= 0 || InpStopAtr <= 0 || InpCover < 0 || InpPerDay < 1 || InpHoldSeconds < 0 || InpServerAhead < 0 || InpServerAhead > 14)
+      InpStretch <= 0 || InpStopAtr <= 0 || InpCover < 0 || InpPerDay < 1 || InpHoldSeconds < 0 || InpServerAhead < 0 || InpServerAhead > 14 ||
+      InpNewsBefore < 0 || InpNewsBefore > 120 || InpNewsAfter < 0 || InpNewsAfter > 120)
      {
       Alert("GoldScalpDipDemo: a setting is out of range.");
       return(INIT_PARAMETERS_INCORRECT);
@@ -240,6 +292,7 @@ void Sync()
   {
    datetime now = TimeCurrent();
    TrackDay(now);
+   ReadNews(now);
    if(now < g_nextSync || !IsDemo())
       return;
    g_nextSync = now + 1;
@@ -422,10 +475,17 @@ void Manage(const ulong ticket, const datetime now)
                            DoubleToString(entry, _Digits), DoubleToString(stop, _Digits));
    if(now - opened < InpHoldSeconds)
       return;                                          // the stop loss is already at the broker
+   if(InpNewsOpen == OPEN_LEAVE && NewsNow(now) != "")
+     {
+      g_status[g_rule] = "NEWS PAUSE: the open trade stays as it is, stop and target work at the broker";
+      return;
+     }
    string why = "";
    double newStop = stop;
    if(MinuteOfDay(now) >= 1410 || DayTime(now) / DAY != DayTime(opened) / DAY)
       why = "end of day";
+   else if(CloseForNews(now))
+      why = "closed before the news";
    ChartState c;
    if(why == "" && ReadChart(now, opened, g_doneManage[g_rule], c))
      {
@@ -765,6 +825,13 @@ void LookForEntry(const datetime now)
       Print(TimeToString(c.ended), " ", g_status[g_rule]);
       return;
      }
+   string news = NewsBlocks(now);
+   if(news != "")
+     {
+      g_status[g_rule] = StringFormat("%s signal skipped: ", side > 0 ? "BUY" : "SELL") + news;
+      Print(TimeToString(c.ended), " ", g_status[g_rule]);
+      return;
+     }
    Enter(side, c.risk, now, Signs(c, side));
   }
 
@@ -785,6 +852,162 @@ bool TooCostly(const double distance)
 string Word(const int side)
   {
    return(side > 0 ? "up" : side < 0 ? "down" : "unclear");
+  }
+
+//+------------------------------------------------------------------+
+//| News: MT5's own economic calendar, in the broker's time. MT5's   |
+//| high impact list is longer than Forex Factory's red folder. The  |
+//| FOMC minutes and speeches of the Fed chair are added, because    |
+//| they are red there.                                              |
+//| The strategy tester has no calendar, so there is no pause there. |
+//+------------------------------------------------------------------+
+void ReadNews(const datetime now)
+  {
+   if(!InpNewsPause || g_tester)
+      return;
+   ulong clock = GetTickCount64() / 1000;              // also runs while the market is closed
+   if(now == 0 || clock < g_newsNext)
+      return;
+   if(g_newsStart == 0)
+      g_newsStart = clock;
+   g_newsNext = clock + 15;                            // after a failure, try again soon
+   if(!NewsKnown(now))
+      g_nextSync = 0;                                  // keep the chart text up to date
+   if(!NewsKnown(now) && !NewsLoading() && !g_newsWarned)
+     {
+      g_newsWarned = true;
+      Notify(InpNewsUnknown == UNKNOWN_BLOCK ? "the news calendar cannot be read, so no new trade opens" : "the news calendar cannot be read, so trades are not paused for news");
+     }
+   MqlCalendarValue values[];
+   string parts[];
+   int lists = StringSplit(InpNewsCurrencies, ',', parts);
+   for(int p = 0; p < lists; p++)
+     {
+      string money = parts[p];
+      StringTrimLeft(money);
+      StringTrimRight(money);
+      StringToUpper(money);
+      if(money == "")
+         continue;
+      MqlCalendarValue some[];
+      ResetLastError();
+      if(CalendarValueHistory(some, now - 3 * 3600, now + NEWS_DAYS * 86400, NULL, money == "ALL" ? "" : money) < 0 || GetLastError() != 0)
+         return;                                       // keep what was read before
+      int had = ArraySize(values), extra = ArraySize(some);
+      ArrayResize(values, had + extra);
+      for(int i = 0; i < extra; i++)
+         values[had + i] = some[i];
+     }
+   int n = ArraySize(values);
+   if(n == 0)
+      return;                                          // there is always some news in eight days
+   datetime times[];
+   string names[];
+   int count = 0;
+   for(int i = 0; i < n; i++)
+     {
+      MqlCalendarEvent e;
+      if(!CalendarEventById(values[i].event_id, e))
+         return;
+      if(e.time_mode == CALENDAR_TIMEMODE_DATE || e.time_mode == CALENDAR_TIMEMODE_NOTIME || e.type == CALENDAR_TYPE_HOLIDAY)
+         continue;                                     // no hour is known
+      string code = e.event_code;
+      StringToLower(code);
+      bool counts = (e.importance == CALENDAR_IMPORTANCE_HIGH || InpNewsLevel == NEWS_ALL || (InpNewsLevel == NEWS_MEDIUM && e.importance == CALENDAR_IMPORTANCE_MODERATE));
+      if(!counts && StringFind(code, "fomc-minutes") < 0 && StringFind(code, "fed-chair") < 0)
+         continue;
+      ArrayResize(times, count + 1);
+      ArrayResize(names, count + 1);
+      int k = count++;
+      for(; k > 0 && times[k - 1] > values[i].time; k--)
+        {
+         times[k] = times[k - 1];
+         names[k] = names[k - 1];
+        }
+      times[k] = values[i].time;
+      names[k] = e.name;
+     }
+   ArrayResize(g_newsTime, count);
+   ArrayResize(g_newsName, count);
+   for(int i = 0; i < count; i++)
+     {
+      g_newsTime[i] = times[i];
+      g_newsName[i] = names[i];
+     }
+   g_newsRead = now;
+   g_newsNext = clock + 1800;
+   g_newsWarned = false;
+  }
+
+// Whether the calendar is known for the coming days
+bool NewsKnown(const datetime now)
+  {
+   return(g_newsRead > 0 && now - g_newsRead < (NEWS_DAYS - 1) * 86400);
+  }
+
+// The calendar needs a moment after the start. No trade opens until then
+bool NewsLoading()
+  {
+   return(g_newsStart == 0 || GetTickCount64() / 1000 - g_newsStart < 60);
+  }
+
+// Why no trade may open now because of news, empty when it may
+string NewsBlocks(const datetime now)
+  {
+   if(!InpNewsPause || g_tester)
+      return("");
+   if(!NewsKnown(now) && NewsLoading())
+      return("reading the news calendar");
+   if(!NewsKnown(now))
+      return(InpNewsUnknown == UNKNOWN_BLOCK ? "the news calendar cannot be read" : "");
+   return(InpNewsNew == NEW_BLOCK || (LIMIT_ORDERS && InpNewsOrder == ORDER_REMOVE) ? NewsNow(now) : "");
+  }
+
+// Whether an open trade should close now, before the news. One that opened after the news stays
+bool CloseForNews(const datetime now)
+  {
+   if(InpNewsOpen != OPEN_CLOSE || NewsNow(now) == "")
+      return(false);
+   for(int i = 0; i < ArraySize(g_newsTime); i++)
+      if(now < g_newsTime[i] && now >= g_newsTime[i] - InpNewsBefore * 60 - NEWS_LEAD)
+         return(true);
+   return(false);
+  }
+
+// The news whose pause is on now, empty for none
+string NewsNow(const datetime now)
+  {
+   if(!InpNewsPause || g_tester || !NewsKnown(now))
+      return("");
+   for(int i = 0; i < ArraySize(g_newsTime); i++)
+      if(now >= g_newsTime[i] - InpNewsBefore * 60 - NEWS_LEAD && now < g_newsTime[i] + InpNewsAfter * 60)
+         return("NEWS PAUSE for " + g_newsName[i]);
+   return("");
+  }
+
+string NewsText(const datetime now)
+  {
+   if(!InpNewsPause)
+      return("News pause OFF");
+   if(!NewsKnown(now))
+      return(NewsLoading() ? "News: reading the calendar" : InpNewsUnknown == UNKNOWN_BLOCK ? "NEWS CALENDAR CANNOT BE READ (check InpNewsCurrencies). No new trades" :
+             "NEWS CALENDAR CANNOT BE READ (check InpNewsCurrencies). Trades are NOT paused for news");
+   int count = ArraySize(g_newsTime);
+   for(int i = 0; i < count; i++)
+     {
+      if(now >= g_newsTime[i] + InpNewsAfter * 60)
+         continue;
+      int more = 0;
+      while(i + more + 1 < count && g_newsTime[i + more + 1] == g_newsTime[i])
+         more++;
+      int left = (int)(g_newsTime[i] - now) / 60;
+      string text = (NewsNow(now) != "") ? "NEWS PAUSE now: " : "Next news: ";
+      text += g_newsName[i] + (more > 0 ? StringFormat(" and %d more", more) : "") + " at " + TimeToString(g_newsTime[i]) + " broker time";
+      if(left > 0 && TimeTradeServer() - now < 300)    // not while the market is closed
+         text += StringFormat(", in %d h %02d min", left / 60, left % 60);
+      return(text + StringFormat(". Pause %d min before to %d min after, new trades ", InpNewsBefore, InpNewsAfter) + (InpNewsNew == NEW_BLOCK ? "blocked" : "allowed"));
+     }
+   return(StringFormat("News: nothing that counts in the next %d days", NEWS_DAYS));
   }
 
 //+------------------------------------------------------------------+
@@ -1115,7 +1338,7 @@ void Show()
    if(deal != g_lastExit || g_record == "")
       g_record = Record();
    g_lastExit = deal;
-   Comment("\n\n\n\nGold scalp, DEMO only, not proven\nTrend: ", g_trendText, "\n", LimitText(), "\n", g_costText, "\nTrend rule: ", g_status[0], "\nOther rule: ", g_rules == 2 ? g_status[1] : g_status[1] == "" ? "OFF" : "OFF. " + g_status[1], g_signText == "" ? "" : "\n" + g_signText, last == "" ? "" : "\n" + last,
+   Comment("\n\n\n\nGold scalp, DEMO only, not proven\nTrend: ", g_trendText, "\n", LimitText(), "\n", NewsText(TimeCurrent()), "\n", g_costText, "\nTrend rule: ", g_status[0], "\nOther rule: ", g_rules == 2 ? g_status[1] : g_status[1] == "" ? "OFF" : "OFF. " + g_status[1], g_signText == "" ? "" : "\n" + g_signText, last == "" ? "" : "\n" + last,
            "\n", g_record,
            "\nCheck: New York time now should be ", StringFormat("%02d:%02d", (int)(((DayTime(TimeCurrent()) + DAY - 7 * 3600) % DAY) / 3600), (int)((TimeCurrent() % 3600) / 60)), warn);
   }
