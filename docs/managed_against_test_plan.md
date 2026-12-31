@@ -32,3 +32,18 @@ Challenge accounts: one opened every 21 trading days since August 2009 and follo
 **A version is worth proposing** if, against v1.30 with both bots, in both 2009-2021 and 2022-2026 the deepest fall and the worst month are smaller, and fewer accounts fail over all years. The total may be lower, but must stay above zero in 2022-2026.
 It must also beat "half risk" on total divided by deepest fall in 2022-2026, since risking less always makes falls smaller and needs no rule.
 No limit will be tuned afterwards. About 390 rules have been tried on these prices, so a pass is a reason for a demo, not proof.
+
+## Added after the first run: measured from the start of the trade
+
+Uday added while the first results were being written up: movement and trend must both be measured from the start of the trade and at every candle after it. The versions above looked at the trend from the start, but at movement only after an hour.
+Two more versions, written down before they are run. The start is the close of the 15m candle in which the trade opened. At every candle after it:
+
+- **Movement weaker than at the start:** RSI(14) of the 15m chart, seen from the trade's side (100 - RSI for a sell), is below its value at the start.
+- **Trend at least as strong as at the start:** 30m and 1h still both point against the trade, and the average of their ADX(14) is not below its value at the start.
+
+| Version | When both are true |
+|---|---|
+| from start | close |
+| from start, half | close half, the rest as in "half" |
+
+Otherwise the trade is held to TP2 or the stop. Same reports, same conditions. Eight new tries in all.
