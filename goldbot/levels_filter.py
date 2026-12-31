@@ -43,7 +43,7 @@ def one(m: dict, d: dict, i: int, s: int, j: int, last: int, entry: str, exit_: 
     at = j + a
     if entry in ("plain", "di"):
         k = np.searchsorted(ends, t[at], side="right") - 1            # last finished candle
-        if entry == "di" and support[k] == -s:
+        if entry == "di" and (support[k] == -s or "block" in d and d["block"][k]):
             return at + 1, None
         p, begin = (min if s == 1 else max)(o[at], sl1), at + 1
     else:
@@ -83,7 +83,7 @@ COLUMNS = ["entry_time", "exit_time", "day", "side", "entry", "exit", "R", "limi
 
 
 def arrays(d: pd.DataFrame) -> dict:
-    return {k: d[k].to_numpy() for k in ("end", "close", "R", "day", "support", "cross")}
+    return {k: d[k].to_numpy() for k in ("end", "close", "R", "day", "support", "cross", "block") if k in d}
 
 
 def simulate(m: dict, d: pd.DataFrame, entry: str, exit_: str, wider: tuple = (0.0, 0.0)) -> pd.DataFrame:
