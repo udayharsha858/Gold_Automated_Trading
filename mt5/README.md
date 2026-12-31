@@ -131,4 +131,4 @@ For another firm, copy the values from its rules page.
 - The day ends at +3%.
 
 Tested in the simulated MT5 (`tests/test_mt5_dip.py`, `tests/test_mt5_sl1.py`, and `tests/test_mt5_limits.py` for the limits and the minimum duration). On real prices without costs from four half-years, the Trend rule matched all 756 Python trades, and the SL1
-rule 265 of 276; with the cost limit 165 of 165 and 148 of 152; the Other rule was checked on made-up prices only. Not compiled in MetaEditor yet.
+rule 265 of 276; with the cost limit 165 of 165 and 148 of 152; the Other rule was checked on made-up prices only. v1.20 compiled in MetaEditor on 30 Dec 2026, v1.30 not yet.
