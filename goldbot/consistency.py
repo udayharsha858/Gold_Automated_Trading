@@ -12,7 +12,7 @@ from .one_trade import together
 from .points import load_m1
 from .spread_stop import cheap
 
-TARGET, LIMIT, SHARES = 8.0, 8.0, (50, 40, 30, 20, 15)
+TARGET, LIMIT, SHARES = 8.0, 8.0, (50, 40, 30, 25, 20, 15)
 
 
 def capped(x: pd.DataFrame, cap: float) -> pd.DataFrame:

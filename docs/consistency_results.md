@@ -10,6 +10,8 @@ none              3.0     898     21.3            10.1               15         
  40%              3.0     898     21.3            10.1               15                  4           54          3                        54
  30%              3.0     898     21.3            10.1               15                  4           54          3                        10
  30%              2.4     896     17.5            10.7               15                  9           54          3                        54
+ 25%              3.0     898     21.3            10.1               15                  4           54          3                         3
+ 25%              2.0     895     13.9            11.9               15                 11           53          4                        53
  20%              3.0     898     21.3            10.1               15                  4           54          3                         1
  20%              1.6     886      9.4            12.8               15                 18           38          6                        38
  15%              3.0     898     21.3            10.1               15                  4           54          3                         1
@@ -18,5 +20,6 @@ none              3.0     898     21.3            10.1               15         
 
 * 50% and 40%: nothing changes, because the day already ends at +3%.
 * 30%: without the limit only 10 of 54 finished challenges kept the rule, with it all 54. The profit falls from +21.3% to +17.5%.
+* 25%: without the limit only 3 of 54 kept the rule, with it all 53 that passed. The profit falls to +13.9% and the deepest fall rises to 11.9%.
 * 20% and 15%: the limit cuts the big wins. Fewer challenges pass and more break at -8% (27 instead of 3 at 15%). With such a firm a smaller risk for each trade fits better; not tested.
 * The challenges overlap and start in the same few years, so they are not 58 separate proofs. Past prices, no guarantee.
