@@ -25,7 +25,7 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.80"
+#property version   "1.90"
 
 #include <Trade/Trade.mqh>
 
@@ -71,6 +71,11 @@ enum ENUM_NEWS_UNKNOWN
    UNKNOWN_BLOCK   // No new trades and no waiting orders
   };
 
+enum ENUM_CONSISTENCY_WAY
+  {
+   CONSISTENCY_TARGET,   // Fixed: profit target x consistency %
+   CONSISTENCY_BEST_DAY  // Payout plan: no day above the best day so far, goal = best day / consistency %
+  };
 enum ENUM_CLOCK
   {
    CLOCK_BROKER,   // Broker time, as set here
@@ -110,10 +115,16 @@ input double InpSafety        = 25.0;   // Safety margin: stop this much before 
 input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
 input double InpProfitTarget  = 8.0;    // Firm's profit target (% of the starting balance), for the consistency rule
 input double InpConsistency   = 0;      // Consistency rule: most profit in one day (% of the profit target, 0 = off)
+input ENUM_CONSISTENCY_WAY InpConsistencyWay = CONSISTENCY_TARGET; // How the consistency rule limits a day
+input double InpCapBelow      = 0;      // Payout plan: most profit in a day while below the starting balance ($, 0 = off)
+input double InpPayoutLeast   = 150;    // Payout plan: smallest payout ($ above the starting balance)
+input int    InpPayoutDays    = 6;      // Payout plan: trading days needed for a payout
 input double InpRiskPercent   = 0.5;    // Risk per trade (% of balance), at most 1
+input double InpRiskAbove     = 0;      // Risk per trade once the balance is at the starting balance or above (%, 0 = the same), at most 1
 input int    InpHoldSeconds   = 60;     // Minimum trade duration (seconds). Only the stop loss or the loss limits close sooner
 input ENUM_FIRST_STOP InpFirstStop = STOP_START; // Stop loss during the minimum duration. The target always waits for it
 input double InpWideStop      = 3.0;    // Emergency stop: this many times the real stop distance (1.5 to 10)
+input double InpWideMost      = 0;      // Emergency stop: nearer when it could lose more than this (% of the starting balance, 0 = off)
 input bool   InpNoHedge       = false;  // No hedging: a waiting order is taken away while another gold trade is open
 input int    InpReopenSeconds = 0;      // No new trade this many seconds after a gold trade closed (0 = off, at most 60)
 
@@ -129,6 +140,8 @@ input double InpAdxLevel      = 25.0;   // ADX level from which the DI lines cou
 input ENUM_AGAINST InpAgainst = AGAINST_HALF; // Trades against the 30m and 1h trend
 input bool   InpWithTrend     = false;  // Only signals with the 30m and 1h trend
 input int    InpMostCandles   = 460;    // Give up after this many 15m candles (460 = five trading days)
+input bool   InpSameDay       = false;  // Close trades at 16:30 New York time and place no order until 18:00, so that no trade goes into the next day
+input int    InpServerAhead   = 7;      // Hours the broker's clock is ahead of New York, for the setting above (not used when InpClock is UTC)
 
 input group "NEWS (from the MT5 calendar)"
 input bool   InpNewsPause     = true;   // News pause ON or OFF
@@ -153,6 +166,9 @@ bool     g_auto = false;
 bool     g_tester = false;
 bool     g_signalOnly = false;
 bool     g_clockKnown = false;
+double   g_bestDay = 0;                   // payout plan: most profit in one day since the last payout
+int      g_tradedDays = 0;
+double   g_planBalance = -1;
 long     g_ahead = 0;                     // seconds the broker's clock is ahead of UTC
 string   g_baseName;
 string   g_dayName;
@@ -232,10 +248,10 @@ int OnInit()
       Alert("GoldScalpSl1Demo needs a hedging account, so that its trade stays separate from other trades.");
       return(INIT_FAILED);
      }
-   if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpMaxCost < 0 || InpDailyProfit < 0 || InpStartBalance < 0 || InpHighest < 0 ||
+   if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpRiskAbove < 0 || InpRiskAbove > 1 || InpWideMost < 0 || InpExtraCost < 0 || InpMaxCost < 0 || InpDailyProfit < 0 || InpStartBalance < 0 || InpHighest < 0 ||
       InpDailyLimit < 0 || InpDailyLimit >= 100 || InpTotalLimit < 0 || InpTotalLimit >= 100 || InpSafety < 0 || InpSafety >= 100 ||
       InpResetHour < 0 || InpResetHour > 23 || InpResetMinute < 0 || InpResetMinute > 59 ||
-      InpStretch <= 0 || InpAdxLevel < 0 || InpLevelAtr <= 0 || InpStopAt <= 1 || InpMostCandles < 1 || InpMostCandles > 1000 || InpHoldSeconds < 0 || InpReopenSeconds < 0 || InpReopenSeconds > 60 ||
+      InpStretch <= 0 || InpAdxLevel < 0 || InpLevelAtr <= 0 || InpStopAt <= 1 || InpMostCandles < 1 || InpMostCandles > 1000 || InpServerAhead < 0 || InpServerAhead > 14 || InpHoldSeconds < 0 || InpReopenSeconds < 0 || InpReopenSeconds > 60 ||
       InpNewsBefore < 0 || InpNewsBefore > 120 || InpNewsAfter < 0 || InpNewsAfter > 120)
      {
       Alert("GoldScalpSl1Demo: a setting is out of range.");
@@ -246,9 +262,10 @@ int OnInit()
       Alert("GoldScalpSl1Demo: InpWideStop must be from 1.5 to 10.");
       return(INIT_PARAMETERS_INCORRECT);
      }
-   if(InpProfitTarget < 0 || InpProfitTarget > 100 || InpConsistency < 0 || InpConsistency > 100 || (InpConsistency > 0 && InpProfitTarget <= 0))
+   if(InpProfitTarget < 0 || InpProfitTarget > 100 || InpConsistency < 0 || InpConsistency > 100 || InpCapBelow < 0 || InpPayoutLeast < 0 || InpPayoutDays < 0 ||
+      (InpConsistencyWay == CONSISTENCY_BEST_DAY && InpConsistency <= 0) || (InpConsistency > 0 && InpProfitTarget <= 0))
      {
-      Alert("GoldScalpSl1Demo: InpProfitTarget and InpConsistency are percentages from 0 to 100, and the consistency rule needs a profit target.");
+      Alert("GoldScalpSl1Demo: InpProfitTarget and InpConsistency are percentages from 0 to 100, and the consistency rule needs a profit target. The payout plan needs InpConsistency.");
       return(INIT_PARAMETERS_INCORRECT);
      }
    g_signalOnly = PropAccount();
@@ -332,6 +349,7 @@ void Sync()
    if(now < g_nextSync || !IsDemo())
       return;
    g_nextSync = now + 1;
+   ReadPlan();
    ulong ticket = FindPosition();
    if(LimitReached() && (ticket != 0 || FindOrder() != 0 || Waiting() != 0))
      {
@@ -343,6 +361,18 @@ void Sync()
          g_trade.OrderDelete(order);
       GlobalVariableSet(g_sideName, 0);
       ticket = FindPosition();
+     }
+   if(GoalReached())
+     {
+      ulong order = FindOrder();
+      if(order == 0 || g_trade.OrderDelete(order))
+         GlobalVariableSet(g_sideName, 0);
+      g_doneCandle = LastEnd(now);
+      g_status = GoalText();
+      Notify(g_status);
+      g_wasBusy = false;
+      Show();
+      return;
      }
    if(ticket != 0)
       Manage(ticket, now);
@@ -491,6 +521,12 @@ double StartBalance()
    return(InpStartBalance > 0 ? InpStartBalance : GlobalVariableGet(g_baseName));
   }
 
+// Risk of a trade in %, before the 15m bot halves it against the trend
+double BaseRisk()
+  {
+   return(InpRiskAbove > 0 && AccountInfoDouble(ACCOUNT_BALANCE) >= StartBalance() ? InpRiskAbove : InpRiskPercent);
+  }
+
 //+------------------------------------------------------------------+
 //| Equity at which the account breaks the firm's limit, and the     |
 //| higher one at which the bot stops: with_margin = true            |
@@ -535,7 +571,7 @@ string LimitText()
   {
    string daily = (InpDailyLimit > 0) ? StringFormat("%.2f today (firm %.2f)", DailyFloor(true), DailyFloor(false)) : "no daily limit";
    string total = (InpTotalLimit > 0) ? StringFormat("%.2f in total (firm %.2f)", TotalFloor(true), TotalFloor(false)) : "no total limit";
-   return(StringFormat("Risk %.2f%% a trade. Equity %.2f. Bot stops at ", InpRiskPercent, AccountInfoDouble(ACCOUNT_EQUITY)) + daily + ", " + total);
+   return(StringFormat("Risk %.2f%% a trade. Equity %.2f. Bot stops at ", BaseRisk(), AccountInfoDouble(ACCOUNT_EQUITY)) + daily + ", " + total);
   }
 
 // Prop accounts often look like demo accounts to MT5
@@ -552,14 +588,87 @@ bool PropAccount()
    return(false);
   }
 
+//+------------------------------------------------------------------+
+//| Payout plan (InpConsistencyWay = best day): what the account's   |
+//| history says since the last payout                               |
+//+------------------------------------------------------------------+
+void ReadPlan()
+  {
+   g_planBalance = AccountInfoDouble(ACCOUNT_BALANCE);
+   if(InpConsistencyWay != CONSISTENCY_BEST_DAY || !HistorySelect(0, TimeCurrent() + 60))
+      return;
+   double best = 0, sum = 0;
+   long day = -1, entered = -1;
+   int count = HistoryDealsTotal(), traded = 0;
+   for(int i = 0; i < count; i++)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0)
+         continue;
+      long type = HistoryDealGetInteger(deal, DEAL_TYPE);
+      double result = HistoryDealGetDouble(deal, DEAL_PROFIT) + HistoryDealGetDouble(deal, DEAL_SWAP) + HistoryDealGetDouble(deal, DEAL_COMMISSION);
+      if(type == DEAL_TYPE_BALANCE && result < 0)
+        {
+         best = 0;                                     // a payout: everything is counted from here
+         sum = 0;
+         day = -1;
+         entered = -1;
+         traded = 0;
+        }
+      if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL)
+         continue;
+      long at = (HistoryDealGetInteger(deal, DEAL_TIME) - ResetAt()) / 86400;
+      if(HistoryDealGetInteger(deal, DEAL_ENTRY) == DEAL_ENTRY_IN && at != entered)
+        {
+         entered = at;
+         traded++;
+        }
+      if(at != day)
+        {
+         best = MathMax(best, sum);
+         sum = 0;
+         day = at;
+        }
+      sum += result;
+     }
+   g_bestDay = MathMax(best, sum);
+   g_tradedDays = traded;
+  }
+
+// Balance at which a payout fits the rule
+double PayoutGoal()
+  {
+   return(StartBalance() + MathMax(InpPayoutLeast, g_bestDay * 100.0 / InpConsistency));
+  }
+
+// The payout can be asked for: no new trades until the money is out
+bool GoalReached()
+  {
+   return(InpConsistencyWay == CONSISTENCY_BEST_DAY && AccountInfoDouble(ACCOUNT_BALANCE) > 0 && PositionsTotal() == 0 &&
+          g_tradedDays >= InpPayoutDays && AccountInfoDouble(ACCOUNT_BALANCE) >= PayoutGoal());
+  }
+
+string GoalText()
+  {
+   return(StringFormat("PAYOUT GOAL REACHED: balance %.2f, best day %.2f, %d trading days. Ask the firm for the payout. No new trades until then", AccountInfoDouble(ACCOUNT_BALANCE), g_bestDay, g_tradedDays));
+  }
+
 // Most profit the consistency rule allows in one day, in money. 0 means the rule is off
 double DayCap()
   {
+   if(InpConsistencyWay == CONSISTENCY_BEST_DAY)
+     {
+      if(AccountInfoDouble(ACCOUNT_BALANCE) != g_planBalance)
+         ReadPlan();
+      if(AccountInfoDouble(ACCOUNT_BALANCE) < StartBalance() || g_bestDay <= 0)
+         return(InpCapBelow);
+      return(MathMax(g_bestDay, InpPayoutLeast * InpConsistency / 100.0));
+     }
    return(StartBalance() * InpProfitTarget / 100.0 * InpConsistency / 100.0);
   }
 
 // Balance at which the day ends: the daily profit or the consistency rule, whichever comes first. 0 means none
-double DayTarget()
+double DayLimit()
   {
    double target = (InpDailyProfit > 0) ? GlobalVariableGet(g_startName) * (1.0 + InpDailyProfit / 100.0) : 0;
    if(DayCap() > 0)
@@ -570,10 +679,21 @@ double DayTarget()
    return(target);
   }
 
+// Where an open trade takes its profit: the day's limit or the payout goal, whichever comes first. A little past the goal, so that cents cannot miss it
+double DayTarget()
+  {
+   double target = DayLimit();
+   if(InpConsistencyWay == CONSISTENCY_BEST_DAY && g_tradedDays >= InpPayoutDays && AccountInfoDouble(ACCOUNT_BALANCE) < PayoutGoal() + 5.0 &&
+      PayoutGoal() <= GlobalVariableGet(g_dayName + "_balance") + g_bestDay)   // otherwise today becomes the best day and moves the goal
+      target = (target > 0) ? MathMin(target, PayoutGoal() + 5.0) : PayoutGoal() + 5.0;
+   return(target);
+  }
+
 bool DayProfitHit()
   {
    // A hair of tolerance, because the last fill can be a few cents off
-   return(DayTarget() > 0 && AccountInfoDouble(ACCOUNT_BALANCE) >= DayTarget() * 0.9995);
+   double limit = DayLimit();
+   return(limit > 0 && AccountInfoDouble(ACCOUNT_BALANCE) >= limit - MathMin(limit * 0.0005, MathAbs(limit - GlobalVariableGet(g_dayName + "_balance")) * 0.1));
   }
 
 // The open profit of several trades together can reach the day's target before any of them does alone
@@ -584,7 +704,7 @@ bool TogetherAtTarget()
 
 string DayDone()
   {
-   return(StringFormat("Day's profit limit reached (%.2f), done for today", DayTarget() - GlobalVariableGet(g_dayName + "_balance")));
+   return(StringFormat("Day's profit limit reached (%.2f), done for today", DayLimit() - GlobalVariableGet(g_dayName + "_balance")));
   }
 
 //+------------------------------------------------------------------+
@@ -593,6 +713,12 @@ string DayDone()
 //+------------------------------------------------------------------+
 string ConsistencyText()
   {
+   if(InpConsistencyWay == CONSISTENCY_BEST_DAY)
+     {
+      double most = DayCap();
+      return(StringFormat("Payout plan: best day %.2f, goal %.2f (balance %.2f), trading days %d of %d. Today %.2f, ", g_bestDay, PayoutGoal(), AccountInfoDouble(ACCOUNT_BALANCE), g_tradedDays, InpPayoutDays,
+                          AccountInfoDouble(ACCOUNT_BALANCE) - GlobalVariableGet(g_dayName + "_balance")) + (most > 0 ? StringFormat("at most %.2f", most) : "no limit from the plan yet"));
+     }
    if(DayCap() <= 0)
       return("Consistency rule OFF");
    string text = StringFormat("Consistency %.0f%% of a %.2f target: at most %.2f a day, today %.2f", InpConsistency, StartBalance() * InpProfitTarget / 100.0, DayCap(),
@@ -643,13 +769,43 @@ double DayTargetPrice(const int side, const double entry)
   }
 
 //+------------------------------------------------------------------+
-//| Start of the 15m candle that finished last, plus its length      |
+//| Broker time shifted so that the day starts at 17:00 New York     |
+//+------------------------------------------------------------------+
+datetime DayTime(const datetime broker)
+  {
+   if(InpClock == CLOCK_BROKER)
+      return(broker + (7 - InpServerAhead) * 3600);
+   datetime utc = broker - g_ahead;
+   return(utc + (SummerTime(utc) ? 3 : 2) * 3600);     // New York is 4 hours behind UTC in summer and 5 in winter
+  }
+
+// US summer time: from the second Sunday of March to the first Sunday of November, 2 am in New York
+bool SummerTime(const datetime utc)
+  {
+   MqlDateTime d;
+   TimeToStruct(utc, d);
+   if(d.mon != 3 && d.mon != 11)
+      return(d.mon > 3 && d.mon < 11);
+   int first = 1 + (7 - (d.day_of_week - (d.day - 1) % 7 + 7) % 7) % 7;       // first Sunday of this month
+   int change = (d.mon == 3) ? first + 7 : first, hour = (d.mon == 3) ? 7 : 6;
+   bool after = (d.day > change || (d.day == change && d.hour >= hour));
+   return(d.mon == 3 ? after : !after);
+  }
+
+// Whether no trade may stay open or begin, because the firm's day ends
+bool DayOver(const datetime now)
+  {
+   int minute = (int)((DayTime(now) % 86400) / 60);
+   return(InpSameDay && (minute >= 1410 || minute < 60));
+  }
+
 //+------------------------------------------------------------------+
 int Waiting()
   {
    return(GlobalVariableCheck(g_sideName) ? (int)GlobalVariableGet(g_sideName) : 0);
   }
 
+// End of the 15m candle that finished last
 datetime LastEnd(const datetime now)
   {
    MqlRates d[];
@@ -714,7 +870,7 @@ void Watch(const datetime now)
       reason = "another gold trade is open";
    bool against = (reason != "");
    // The trend changed for or against the trade: send the order again with the right size
-   double sent = GlobalVariableCheck(g_weightName) ? GlobalVariableGet(g_weightName) : InpRiskPercent;
+   double sent = GlobalVariableCheck(g_weightName) ? GlobalVariableGet(g_weightName) : BaseRisk();
    bool resize = (order != 0 && why == "" && !against && MathAbs(sent - RiskNow(side)) > 0.000001);
    if(order != 0 && (why != "" || against || resize) && !g_trade.OrderDelete(order))
      {
@@ -800,6 +956,8 @@ void Manage(const ulong ticket, const datetime now)
    string why = "";
    if(TooOld(signal))
       why = "five trading days are over";
+   else if(DayOver(now))
+      why = "end of the day";
    else if((price - goal) * side >= 0)
       why = "target reached";
    else if(TogetherAtTarget())
@@ -1003,12 +1161,17 @@ string StopName(const long magic)
   }
 
 // The stop that is sent with the order, 0 for none
-double FirstStop(const int side, const double from, const double stop)
+double FirstStop(const int side, const double from, const double stop, const double risk)
   {
    if(InpFirstStop == STOP_NONE && InpHoldSeconds > 0)
       return(0);
    if(InpFirstStop == STOP_WIDE && InpHoldSeconds > 0)
-      return(RoundPrice(from - side * MathAbs(from - stop) * InpWideStop));
+     {
+      double times = InpWideStop;
+      if(InpWideMost > 0)
+         times = MathMax(1.0, MathMin(times, StartBalance() * InpWideMost / (AccountInfoDouble(ACCOUNT_BALANCE) * risk)));
+      return(RoundPrice(from - side * MathAbs(from - stop) * times));
+     }
    return(stop);
   }
 
@@ -1234,7 +1397,7 @@ void Enter(const int side, const ChartState &c, const string trend)
 // Risk of a trade opened now, in % of the balance
 double RiskNow(const int side)
   {
-   return(InpAgainst == AGAINST_HALF && g_trend == -side ? InpRiskPercent / 2.0 : InpRiskPercent);
+   return(InpAgainst == AGAINST_HALF && g_trend == -side ? BaseRisk() / 2.0 : BaseRisk());
   }
 
 string RiskText(const int side)
@@ -1247,6 +1410,8 @@ string Against(const int side)
   {
    if(DayProfitHit())
       return("the day's profit limit is reached, done until tomorrow");      // a fill could take the day past it
+   if(DayOver(TimeCurrent()))
+      return("the day ends, orders are possible again from 18:00 New York time");
    string news = NewsBlocks(TimeCurrent());
    if(news != "")
       return(news);
@@ -1324,7 +1489,7 @@ void Place(const int side)
    g_closeWhy = "";
    GlobalVariableSet(StopName(InpMagic), stop);
    GlobalVariableSet(AwayName(InpMagic), 0);
-   double first = FirstStop(side, price, stop);
+   double first = FirstStop(side, price, stop, RiskNow(side));
    string note = "sl1: " + trend;                      // stays in the account history, so every trade keeps its trend
    bool ok;
    if((side > 0 ? ask - price : price - bid) <= 0)     // price is already past SL1

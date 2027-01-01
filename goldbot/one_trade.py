@@ -12,10 +12,22 @@ from .points import load_m1
 from .spread_stop import cheap
 
 
-def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, pause: np.ndarray | None = None, remove: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, pause: np.ndarray | None = None, remove: bool = False, flat: np.ndarray | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     # pause: for each minute, True when nothing may be placed or changed (news). An order that waits stays and may fill
     # remove: a waiting order is taken away while another trade is open and during a pause, so it never fills then
+    # flat: for each minute, True when no trade may be open (news, end of the day): a trade closes at the first price of such a minute
     pause = np.zeros(len(m["t"]), bool) if pause is None else pause
+    shut = None if flat is None else np.flatnonzero(flat)
+
+    def cut(at: int, x: int, row: tuple) -> tuple:
+        q = np.searchsorted(shut, at + 1)
+        if q >= len(shut) or shut[q] >= x:
+            return x, row
+        q, k = int(shut[q]), lux.COLUMNS.index
+        row = list(row)
+        row[k("exit_time")], row[k("exit")], row[k("limit_out")], row[k("held")] = m["utc"][q], m["open"][q], False, int(m["t"][q] - m["t"][at])
+        row[k("why")] = "closed early"
+        return q, tuple(row)
     a5, a15, t = lux.arrays(m, d5), sl1.arrays(d15), m["t"]
     trend, touch, trend_open, touch_open = [], [], [], []
     queue, today, count, free5, free15 = lux.signals(m, d5, "dip"), None, 0, 0, 0
@@ -31,6 +43,8 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, pa
             if pause[j] or j < free5 or count >= lux.PER_DAY or rule and any(p < j <= q for p, q in touch_open[-2:]):
                 continue
             x, row = lux.follow_trade(m, a5, i, s, j, last, "move", pause=pause)
+            if shut is not None:
+                x, row = cut(j, x, row)
             trend.append(row)
             trend_open.append((j, x))
             count, free5 = count + 1, x + 1
@@ -57,6 +71,9 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, pa
             if not clear[begin:].any() or remove and busy:
                 done, row = at + 1, None                                              # touched while no order could be placed
             else:
+                if shut is not None:
+                    x, row = cut(at, x, row)
+                    done = x + 1
                 touch.append(row)
                 touch_open.append((at, x))
         free15 = done

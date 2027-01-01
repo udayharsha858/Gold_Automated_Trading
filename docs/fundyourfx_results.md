@@ -165,4 +165,109 @@ above $50,000  $50,000  1000       0         67        0      33                
 * A cap makes payouts more frequent but smaller: median $716 before the split, against $6,125 without one, and the average over all starts is lower ($271 against $571). The bots stop about as often (66% against 64%).
 * It depends much on the year: 0% of the 2022 starts, 8% of 2023, 70% of 2024 and 47% of 2025.
 * A cap only from $50,000 on does as well if only profit above $50,000 counts (25 to 30%), and badly if all days count (1 to 12%).
-* Settings: `InpProfitTarget` 1.2 and `InpConsistency` 25, that is 25% of $600 = $150 a day.
+* Settings for it: `InpProfitTarget` 1.2 and `InpConsistency` 25, that is 25% of $600 = $150 a day. Replaced the same evening by Uday's plan below.
+
+## Uday's payout plan
+
+Run: `python -m goldbot.best_day plan`. Below $50,000 a day ends at a first cap ($1,000, or others to compare); from $50,000 on the best day so far is the cap, and the goal is $50,000 plus four times that day. Risk 0.35%, or 0.5%
+from $50,000 on ("0.5% above"). Same-day close: no trade open from 16:30 to 18:00 New York time. All days since the start count. "Uday's plan" = without a first cap.
+
+```
+spread 0.0, same-day close False, Trend only False: {'SL1': (620, np.float64(-12.2), np.float64(3.1)), 'Trend': (852, np.float64(57.7), np.float64(10.3))} (trades since 2022, total and best in full losses)
+spread 0.0, same-day close True, Trend only False: {'SL1': (682, np.float64(-17.9), np.float64(3.1)), 'Trend': (885, np.float64(71.7), np.float64(10.3))} (trades since 2022, total and best in full losses)
+spread 0.0, same-day close True, Trend only True: {'Trend': (1059, np.float64(81.4), np.float64(10.3))} (trades since 2022, total and best in full losses)
+spread 0.2, same-day close False, Trend only False: {'SL1': (492, np.float64(-22.0), np.float64(3.0)), 'Trend': (413, np.float64(22.0), np.float64(10.1))} (trades since 2022, total and best in full losses)
+spread 0.2, same-day close True, Trend only False: {'SL1': (544, np.float64(-12.3), np.float64(3.0)), 'Trend': (426, np.float64(33.3), np.float64(10.1))} (trades since 2022, total and best in full losses)
+spread 0.2, same-day close True, Trend only True: {'Trend': (513, np.float64(28.4), np.float64(10.1))} (trades since 2022, total and best in full losses)
+ spread                            way  same-day close       bots  paid_%  stopped_%  broke_%  open_%  reached $50,150_%  days  payout_$  average of all starts_$            paid_% by start year
+    0.0                         no cap           False       both      10         59        0      30                 45 290.0    6160.0                    544.0   2022:0 2023:0 2024:25 2025:18
+    0.0                     $150 a day           False       both      30         65        0       5                 34 141.0     720.0                    267.0   2022:0 2023:8 2024:72 2025:42
+    0.0                     $250 a day           False       both      28         49        0      23                 49 160.0    1159.0                    336.0  2022:15 2023:4 2024:62 2025:29
+    0.0                    Uday's plan           False       both      16         59        0      25                 45 307.0    3769.0                    746.0  2022:15 2023:0 2024:30 2025:20
+    0.0       plan, $1,000 a day below           False       both      20         57        0      23                 49 266.0    4005.0                    777.0  2022:17 2023:0 2024:43 2025:18
+    0.0         plan, $750 a day below           False       both      20         55        0      25                 48 252.0    3005.0                    610.0  2022:17 2023:4 2024:40 2025:20
+    0.0         plan, $500 a day below           False       both      18         64        0      17                 43 101.0    2005.0                    368.0  2022:17 2023:0 2024:34 2025:22
+    0.0         plan, $400 a day below           False       both      25         65        0      10                 42 122.0    1605.0                    416.0 2022:31 2023:10 2024:38 2025:22
+    0.0         plan, $300 a day below           False       both      18         63        0      19                 41  80.0    1205.0                    234.0  2022:13 2023:0 2024:40 2025:20
+    0.0         plan, $250 a day below           False       both      28         49        0      23                 49 162.0    1005.0                    307.0  2022:15 2023:4 2024:62 2025:31
+    0.0         plan, $150 a day below           False       both      30         65        0       5                 34 134.0     605.0                    243.0   2022:0 2023:8 2024:72 2025:42
+    0.0 plan, $1,000 below, 0.5% above           False       both      20         57        0      23                 49 254.0    4005.0                    796.0  2022:15 2023:4 2024:42 2025:20
+    0.0   plan, $400 below, 0.5% above           False       both      22         67        0      11                 41  86.0    1605.0                    372.0  2022:27 2023:0 2024:38 2025:24
+    0.0   plan, $250 below, 0.5% above           False       both      33         52        0      15                 48 181.0    1005.0                    350.0 2022:15 2023:21 2024:62 2025:31
+    0.0                         no cap            True       both      11         69        0      20                 43 270.0    6185.0                    642.0   2022:0 2023:0 2024:32 2025:13
+    0.0                     $150 a day            True       both      33         64        0       3                 34 137.0     650.0                    214.0  2022:6 2023:10 2024:68 2025:49
+    0.0                     $250 a day            True       both      29         54        0      17                 47 121.0    1084.0                    315.0  2022:25 2023:6 2024:53 2025:31
+    0.0                    Uday's plan            True       both      18         67        0      15                 43 126.0    3938.0                    824.0  2022:15 2023:2 2024:32 2025:22
+    0.0       plan, $1,000 a day below            True       both      18         63        0      19                 48 110.0    4005.0                    709.0  2022:17 2023:2 2024:32 2025:20
+    0.0         plan, $750 a day below            True       both      17         61        0      21                 48  91.0    3005.0                    523.0  2022:15 2023:2 2024:28 2025:24
+    0.0         plan, $500 a day below            True       both      19         65        0      16                 44  71.0    2005.0                    379.0  2022:15 2023:0 2024:32 2025:29
+    0.0         plan, $400 a day below            True       both      30         61        0       8                 45 124.0    1605.0                    485.0  2022:56 2023:4 2024:30 2025:31
+    0.0         plan, $300 a day below            True       both      30         59        0      11                 42 125.0    1205.0                    358.0  2022:37 2023:6 2024:45 2025:31
+    0.0         plan, $250 a day below            True       both      29         54        0      17                 47 118.0    1005.0                    289.0  2022:25 2023:6 2024:53 2025:31
+    0.0         plan, $150 a day below            True       both      33         64        0       3                 34 129.0     605.0                    198.0  2022:6 2023:10 2024:68 2025:49
+    0.0 plan, $1,000 below, 0.5% above            True       both      17         63        0      20                 48  85.0    4005.0                    664.0  2022:15 2023:0 2024:28 2025:24
+    0.0   plan, $400 below, 0.5% above            True       both      30         61        0       9                 44 117.0    1605.0                    477.0  2022:52 2023:4 2024:34 2025:29
+    0.0   plan, $250 below, 0.5% above            True       both      26         54        0      20                 47 109.0    1005.0                    264.0  2022:15 2023:6 2024:53 2025:31
+    0.0                         no cap            True Trend only      13         53        0      34                 48 256.0    6221.0                    730.0    2022:0 2023:0 2024:43 2025:7
+    0.0                     $150 a day            True Trend only      23         53        0      23                 23 134.0     654.0                    154.0   2022:0 2023:0 2024:57 2025:38
+    0.0                     $250 a day            True Trend only      19         52        0      29                 29  90.0    1102.0                    207.0   2022:0 2023:0 2024:49 2025:27
+    0.0                    Uday's plan            True Trend only      17         53        0      30                 48 118.0    5775.0                    788.0   2022:0 2023:0 2024:43 2025:24
+    0.0       plan, $1,000 a day below            True Trend only      15         51        0      33                 49 106.0    4005.0                    615.0   2022:0 2023:0 2024:43 2025:18
+    0.0         plan, $750 a day below            True Trend only      16         50        0      35                 48  92.0    3005.0                    476.0   2022:0 2023:0 2024:40 2025:24
+    0.0         plan, $500 a day below            True Trend only      16         53        0      31                 38  81.0    2005.0                    328.0   2022:0 2023:0 2024:43 2025:22
+    0.0         plan, $400 a day below            True Trend only      26         54        0      20                 40  99.0    1605.0                    413.0  2022:23 2023:0 2024:42 2025:40
+    0.0         plan, $300 a day below            True Trend only      17         54        0      29                 24  85.0    1205.0                    203.0   2022:0 2023:0 2024:42 2025:27
+    0.0         plan, $250 a day below            True Trend only      19         52        0      29                 29  87.0    1005.0                    189.0   2022:0 2023:0 2024:49 2025:27
+    0.0         plan, $150 a day below            True Trend only      23         53        0      23                 23 127.0     605.0                    141.0   2022:0 2023:0 2024:57 2025:38
+    0.0 plan, $1,000 below, 0.5% above            True Trend only      16         51        0      33                 49  93.0    4005.0                    634.0   2022:0 2023:0 2024:40 2025:24
+    0.0   plan, $400 below, 0.5% above            True Trend only      23         58        0      19                 40  85.0    1605.0                    365.0  2022:23 2023:0 2024:42 2025:27
+    0.0   plan, $250 below, 0.5% above            True Trend only      20         52        0      27                 29  85.0    1005.0                    204.0   2022:6 2023:0 2024:49 2025:27
+    0.2                         no cap           False       both       0         71        0      29                 23   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2                     $150 a day           False       both      16         47        0      38                 37 266.0     806.0                    121.0   2022:0 2023:0 2024:36 2025:29
+    0.2                     $250 a day           False       both       8         37        0      55                 35 314.0    1785.0                    134.0    2022:0 2023:0 2024:26 2025:7
+    0.2                    Uday's plan           False       both       0         71        0      29                 23   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2       plan, $1,000 a day below           False       both       0         73        0      27                 17   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2         plan, $750 a day below           False       both       0         73        0      27                 21   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2         plan, $500 a day below           False       both       0         72        0      28                 21   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2         plan, $400 a day below           False       both       0         69        0      31                 24   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2         plan, $300 a day below           False       both       2         67        0      31                 23 339.0    1717.0                     34.0     2022:0 2023:0 2024:8 2025:0
+    0.2         plan, $250 a day below           False       both       9         37        0      54                 35 311.0    1697.0                    130.0    2022:0 2023:0 2024:28 2025:7
+    0.2         plan, $150 a day below           False       both      16         47        0      38                 37 266.0     801.0                    114.0   2022:0 2023:0 2024:36 2025:29
+    0.2 plan, $1,000 below, 0.5% above           False       both       0         74        0      26                 17   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2   plan, $400 below, 0.5% above           False       both       0         70        0      30                 23   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2   plan, $250 below, 0.5% above           False       both      17         45        0      39                 35 251.0    1196.0                    241.0    2022:0 2023:4 2024:55 2025:7
+    0.2                         no cap            True       both       0         57        0      43                 31   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2                     $150 a day            True       both      12         35        0      53                 24 183.0     693.0                     91.0   2022:0 2023:0 2024:15 2025:38
+    0.2                     $250 a day            True       both       3         62        0      35                 21  61.0    1106.0                     33.0    2022:0 2023:0 2024:0 2025:13
+    0.2                    Uday's plan            True       both       0         57        0      43                 31   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2       plan, $1,000 a day below            True       both       0         58        0      42                 29   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2         plan, $750 a day below            True       both       0         60        0      40                 27   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2         plan, $500 a day below            True       both       1         63        0      36                 23  98.0    2005.0                     20.0     2022:0 2023:0 2024:0 2025:4
+    0.2         plan, $400 a day below            True       both       2         62        0      36                 24  81.0    1605.0                     32.0     2022:0 2023:0 2024:0 2025:9
+    0.2         plan, $300 a day below            True       both       2         62        0      35                 22  53.0    1205.0                     30.0    2022:0 2023:0 2024:0 2025:11
+    0.2         plan, $250 a day below            True       both       3         62        0      35                 21  60.0    1005.0                     30.0    2022:0 2023:0 2024:0 2025:13
+    0.2         plan, $150 a day below            True       both      12         35        0      53                 24 183.0     605.0                     83.0   2022:0 2023:0 2024:15 2025:38
+    0.2 plan, $1,000 below, 0.5% above            True       both       0         57        0      42                 29  48.0    2962.0                     15.0     2022:0 2023:0 2024:0 2025:2
+    0.2   plan, $400 below, 0.5% above            True       both       1         64        0      35                 23  29.0    1605.0                     16.0     2022:0 2023:0 2024:0 2025:4
+    0.2   plan, $250 below, 0.5% above            True       both       3         62        0      35                 19  61.0    1005.0                     30.0    2022:0 2023:0 2024:0 2025:13
+    0.2                         no cap            True Trend only       0         25        0      75                 21   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2                     $150 a day            True Trend only       3         26        0      71                  3 131.0     644.0                     20.0    2022:0 2023:0 2024:0 2025:13
+    0.2                     $250 a day            True Trend only       0         28        0      72                 16  48.0    1141.0                      6.0     2022:0 2023:0 2024:0 2025:2
+    0.2                    Uday's plan            True Trend only       0         24        0      76                 21   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2       plan, $1,000 a day below            True Trend only       0         24        0      76                 21   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2         plan, $750 a day below            True Trend only       0         22        0      78                 22   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2         plan, $500 a day below            True Trend only       0         30        0      70                 12   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2         plan, $400 a day below            True Trend only       0         30        0      70                 11  48.0    1605.0                      8.0     2022:0 2023:0 2024:0 2025:2
+    0.2         plan, $300 a day below            True Trend only       0         40        0      60                  5  48.0    1205.0                      6.0     2022:0 2023:0 2024:0 2025:2
+    0.2         plan, $250 a day below            True Trend only       0         28        0      72                 16  42.0    1005.0                      5.0     2022:0 2023:0 2024:0 2025:2
+    0.2         plan, $150 a day below            True Trend only       3         26        0      71                  3 131.0     605.0                     18.0    2022:0 2023:0 2024:0 2025:13
+    0.2 plan, $1,000 below, 0.5% above            True Trend only       0         24        0      76                 21   NaN       NaN                      0.0     2022:0 2023:0 2024:0 2025:0
+    0.2   plan, $400 below, 0.5% above            True Trend only       0         32        0      67                 11  48.0    1605.0                      8.0     2022:0 2023:0 2024:0 2025:2
+    0.2   plan, $250 below, 0.5% above            True Trend only       0         30        0      70                 16  42.0    1005.0                      5.0     2022:0 2023:0 2024:0 2025:2
+```
+
+* **The plan as chosen ($1,000, same-day close, 0.5% above): a payout in 17% of the starts, median $4,005, after 85 days; the bots stop in 63%.** With 0.35% throughout 18%, 110 days. So the higher risk changes little.
+* A smaller first cap pays more often but less: $400 gives 30% and $1,605, $250 29% and $1,005, $150 33% and $605. Average over all starts: $709 ($1,000), $485, $289, $198 at 0.35%.
+* The same-day close costs nothing clear: 18% against 20% at $1,000.
+* At a $0.20 spread the plan almost never pays (0%), $150 a day 12 to 16%.
+* By year of the start at $1,000 (0.5% above): 15% in 2022, 0% in 2023, 28% in 2024, 24% in 2025. Overlapping starts, past prices, no guarantee; differences of a few points mean nothing.

@@ -18,7 +18,7 @@ typedef unsigned long ulong;
 typedef long datetime;
 struct MqlRates { datetime time; double open, high, low, close; };
 struct MqlDateTime { int day_of_week, mon, day, hour; };
-struct Deal { long time, entry; double price, lots, profit; int side; long id, reason; string note; long magic; };
+struct Deal { long time, entry; double price, lots, profit; int side; long id, reason; string note; long magic; double sl = 0; };
 
 std::vector<MqlRates> days;
 int today = 0;
@@ -46,7 +46,7 @@ enum { ACCOUNT_COMPANY = 1000, ACCOUNT_SERVER, DEAL_PROFIT, DEAL_SWAP, DEAL_COMM
        OBJPROP_YSIZE, OBJPROP_COLOR, OBJPROP_TEXT, OBJPROP_BGCOLOR, OBJPROP_STATE, clrWhite, clrGreen, clrFireBrick,
        CHARTEVENT_OBJECT_CLICK, DEAL_POSITION_ID, DEAL_REASON, DEAL_PRICE, POSITION_IDENTIFIER,
        DEAL_REASON_SL, DEAL_REASON_TP, DEAL_REASON_EXPERT, DEAL_REASON_SO, DEAL_COMMENT, ACCOUNT_MARGIN_MODE, ACCOUNT_MARGIN_MODE_RETAIL_HEDGING, DEAL_TYPE, DEAL_VOLUME };
-enum { DEAL_TYPE_BUY = 0, DEAL_TYPE_SELL = 1, FILE_READ = 1, FILE_WRITE = 2, FILE_TXT = 4, FILE_ANSI = 8, INVALID_HANDLE = -1 };
+enum { DEAL_TYPE_BUY = 0, DEAL_TYPE_SELL = 1, DEAL_TYPE_BALANCE = 2, FILE_READ = 1, FILE_WRITE = 2, FILE_TXT = 4, FILE_ANSI = 8, INVALID_HANDLE = -1 };
 long positionId = 0;
 enum { ACCOUNT_TRADE_MODE_DEMO = 0, POSITION_TYPE_BUY = 0, POSITION_TYPE_SELL = 1, DEAL_ENTRY_IN = 0, DEAL_ENTRY_OUT = 1 };
 enum { INIT_SUCCEEDED = 0, INIT_FAILED = 1, INIT_PARAMETERS_INCORRECT = 2, ORDER_TIME_GTC = 0 };
@@ -157,13 +157,13 @@ bool HistorySelect(datetime, datetime) { return true; }
 int HistoryDealsTotal() { return deals.size(); }
 ulong HistoryDealGetTicket(int i) { return i + 1; }
 string HistoryDealGetString(ulong t, int p) { return p == DEAL_COMMENT ? deals[t - 1].note : _Symbol; }
-long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1].time : p == DEAL_ENTRY ? deals[t - 1].entry : p == DEAL_POSITION_ID ? deals[t - 1].id : p == DEAL_REASON ? deals[t - 1].reason : p == DEAL_TYPE ? (deals[t - 1].side * (deals[t - 1].entry ? -1 : 1) > 0 ? DEAL_TYPE_BUY : DEAL_TYPE_SELL) : deals[t - 1].magic; }
+long HistoryDealGetInteger(ulong t, int p) { return p == DEAL_TIME ? deals[t - 1].time : p == DEAL_ENTRY ? deals[t - 1].entry : p == DEAL_POSITION_ID ? deals[t - 1].id : p == DEAL_REASON ? deals[t - 1].reason : p == DEAL_TYPE && !deals[t - 1].side ? DEAL_TYPE_BALANCE : p == DEAL_TYPE ? (deals[t - 1].side * (deals[t - 1].entry ? -1 : 1) > 0 ? DEAL_TYPE_BUY : DEAL_TYPE_SELL) : deals[t - 1].magic; }
 
 double HistoryDealGetDouble(ulong t, int p) { return p == DEAL_PROFIT ? deals[t - 1].profit : p == DEAL_PRICE ? deals[t - 1].price : p == DEAL_VOLUME ? deals[t - 1].lots : 0; }
 
 void openAt(int side, double price, double sl, double lots, const string &note, long magic) {
     positions.push_back({side, price, sl, 0, lots, nowT, ++positionId, magic});
-    deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side, positionId, 0, note, magic});
+    deals.push_back({nowT, DEAL_ENTRY_IN, price, lots, 0, side, positionId, 0, note, magic, sl});
 }
 void closeAt(size_t i, double price, long reason) {
     Position q = positions[i];
@@ -275,6 +275,7 @@ int main(int c, char **v) {
         else if (other.count(nowT) && other[nowT] > 0) openAt(1, b.open + spread, 0, 0.01, "another bot", 777);
         if (other.count(nowT) && other[nowT] < 0) for (size_t i = positions.size(); i-- > 0;) if (positions[i].magic == 777) closeAt(i, b.open, DEAL_REASON_EXPERT);
         tick(b.open, spread, true); why(seen); OnTick(); why(seen);
+        if (getenv("PAYOUT") && positions.empty() && !deals.empty() && nowT - deals.back().time > 7 * 86400 && balance > 1e7) { deals.push_back({nowT, DEAL_ENTRY_IN, 0, 0, 1e7 - balance, 0, 0, 0, "", 0}); balance = 1e7; }
 #ifdef SCALP
         if (getenv("RESTART") && nowT % 86400 % 25200 == 0) { OnDeinit(0); if (OnInit()) return 5; }
 #endif
@@ -293,6 +294,6 @@ int main(int c, char **v) {
 #endif
         why(seen);
     }
-    for (auto &d : deals) printf("%ld,%ld,%d,%.4f,%.2f,%.4f%s%s\n", d.time, d.entry, d.side, d.price, d.lots, d.profit, getenv("NOTES") ? "," : "", getenv("NOTES") ? d.note.c_str() : "");
+    for (auto &d : deals) printf("%ld,%ld,%d,%.4f,%.2f,%.4f%s%s\n", d.time, d.entry, d.side, d.price, d.lots, d.profit, getenv("NOTES") ? "," : "", getenv("NOTES") ? (d.note + (getenv("STOPS") ? "," + std::to_string(d.sl) : "")).c_str() : "");
     return 0;
 }

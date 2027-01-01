@@ -19,40 +19,59 @@ from .spread_stop import cheap
 NOW, SHARE, LEAST, FLOOR, FIRM = 48_385.45, 0.25, 150.0, 47_300.0, 47_000.0
 
 
-def trades(spread: float = 0.0) -> list:
+def trades(spread: float = 0.0, same_day: bool = False, alone: bool = False) -> list:
+    """same_day: no trade is open and none opens from 16:30 to 18:00 New York time. alone: only the Trend bot."""
     m, bars = load_m1(), load()
     COSTS["fyfx"] = (spread, 0.10)
     d5, d15 = lux.features(bars, 300), sl1.lines(lux.features(bars, 900), level=25)
     d5, d15 = cheap(d5, "dip", d5.R, spread + 0.28), cheap(d15, "lux", 1.1 * d15.R, spread + 0.28)
-    pause = pauses(m["t"], exact(), 7, 6)
-    out = f.prepare(m, d15, *together(m, d5, d15, pause=pause, remove=True), cost="fyfx", flat=pause)
+    d15 = d15.iloc[:0] if alone else d15
+    shut, minute = pauses(m["t"], exact(), 7, 6), m["t"] % 86400 // 60
+    if same_day:
+        shut = shut | (minute >= 1410) | (minute < 60)
+    out = f.prepare(m, d15, *together(m, d5, d15, pause=shut, remove=True, flat=shut), cost="fyfx")
     assert all(p["out"] <= q["in"] for p, q in zip(out, out[1:]))      # one trade at a time
     return out
 
 
-def payout(x: list, cap: float, above: bool, late: bool = False, risk: float = 0.35) -> dict:
-    """cap: the day ends at this profit in $, 0 = only the bots' usual 3%. above: count only profit above $50,000. late: the cap starts once the balance is there."""
+def payout(x: list, cap: float, above: bool, late: bool = False, risk: float = 0.35, plan: bool = False, above_risk: float = 0.0) -> dict:
+    """cap: the day ends at this profit in $, 0 = only the bots' usual 3%. above: count only profit above $50,000. late: the cap starts once the balance is there.
+    plan: no cap below $50,000 (or `cap`), then the best day so far, and the account stops at four times that day above $50,000.
+    above_risk: the risk in % while the balance is at $50,000 or more, 0 = the same."""
+    if not x:
+        return {"state": "open", "over": False}                        # no signal was cheap enough
     balance = start = NOW
     today, first, over, days, traded = None, x[0]["in"], False, {}, set()
+
+    def top() -> float:                                                # balance at which the day ends
+        if plan:
+            best, top = max(days.values(), default=0.0), start + (min(cap, start * 0.03) if cap else start * 0.03)
+            if balance >= f.START and best > 0:
+                top = min(top, start + max(best, LEAST * SHARE))
+            return top
+        return start + (start * 0.03 if not cap or late and start < f.START else min(cap, start * 0.03))
+
+    def goal() -> float:
+        best = max(days.values(), default=0.0)
+        level = f.START + max(LEAST, best / SHARE)
+        return level + 5 if plan and len(traded) >= 6 and level <= start + best else np.inf      # not when today would become the best day
     for v in x:
         d = int(f.day_of(v["in"]))
         if d != today:
             today, start = d, balance
-        money = balance * risk / 100 * v["part"]
+        money = balance * (above_risk if above_risk and balance >= f.START else risk) / 100 * v["part"]
         if balance - money < FLOOR:
             return {"state": "stopped", "over": over}
-        limit = start * 0.03 if not cap or late and start < f.START else min(cap, start * 0.03)
-        if balance - money < start * (1 - 0.9 * f.DAILY) or balance >= (start + limit) * 0.9995:
+        if balance - money < start * (1 - 0.9 * f.DAILY) or balance >= top() - min(top() * 0.0005, (top() - start) * 0.1):
             continue
         traded.add(d)
         r = None
         for d in sorted(v["worst"]):
             if d != today:
                 today, start = d, balance
-                limit = start * 0.03 if not cap or late and start < f.START else min(cap, start * 0.03)
             if balance + money * v["worst"][d] <= max(FIRM, start * (1 - f.DAILY)):
                 return {"state": "broke", "over": over}
-            room = (start + limit - balance) / money
+            room = (min(top(), goal()) - balance) / money
             if v["best"][d] >= room:
                 r = max(room, v["open"][d])                            # a new day can begin past the limit
                 break
@@ -66,7 +85,33 @@ def payout(x: list, cap: float, above: bool, late: bool = False, risk: float = 0
     return {"state": "open", "over": over}
 
 
+def plans() -> None:
+    """Uday's plan next to no cap and $150 a day, each with and without closing every trade on its own day."""
+    rows = []
+    for spread in (0.0, 0.2):
+        for same, alone in ((False, False), (True, False), (True, True)):
+            t = trades(spread, same, alone)
+            for name, more in (("no cap", {"cap": 0}), ("$150 a day", {"cap": 150}), ("$250 a day", {"cap": 250}), ("Uday's plan", {"cap": 0, "plan": True}), *((f"plan, ${k:,} a day below", {"cap": k, "plan": True}) for k in (1000, 750, 500, 400, 300, 250, 150)),
+                               *((f"plan, ${k:,} below, 0.5% above", {"cap": k, "plan": True, "above_risk": 0.5}) for k in (1000, 400, 250))):
+                done = []
+                for begin in pd.date_range("2022-01-03", "2025-11-10", freq="7D"):
+                    a, b = begin.timestamp(), (begin + pd.DateOffset(years=1)).timestamp()
+                    done.append({"money": 0.0, **payout([v for v in t if a <= v["in"] < b], above=False, **more), "year": begin.year})
+                y = pd.DataFrame(done)
+                p = y[y.state == "paid"]
+                rows.append({"spread": spread, "way": name, "same-day close": same, "bots": "Trend only" if alone else "both", "paid_%": round(len(p) / len(y) * 100), **{f"{k}_%": round((y.state == k).mean() * 100) for k in ("stopped", "broke", "open")},
+                             "reached $50,150_%": round(y.over.mean() * 100), "days": p.days.median() if len(p) else None, "payout_$": p.money.median(), "average of all starts_$": p.money.sum() / len(y),
+                             "paid_% by start year": " ".join(f"{k}:{(g.state == 'paid').mean() * 100:.0f}" for k, g in y.groupby("year"))})
+            x = pd.DataFrame([{k: v[k] for k in ("bot", "r", "part")} for v in t if 1640995200 <= v["in"]])
+            x["r"] *= x.part
+            print(f"spread {spread}, same-day close {same}, Trend only {alone}:", {k: (len(g), round(g.r.sum(), 1), round(g.r.max(), 1)) for k, g in x.groupby("bot")}, "(trades since 2022, total and best in full losses)")
+    pd.set_option("display.width", 260, "display.max_columns", 20)
+    print(pd.DataFrame(rows).round({"days": 0, "payout_$": 0, "average of all starts_$": 0}).to_string(index=False))
+
+
 def main() -> None:
+    if "plan" in sys.argv:
+        return plans()
     spread = float(sys.argv[1]) if len(sys.argv) > 1 else 0.0
     t, rows = trades(spread), []
     for above in (False, True):

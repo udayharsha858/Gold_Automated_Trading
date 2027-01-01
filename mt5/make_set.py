@@ -5,8 +5,9 @@ import sys
 from pathlib import Path
 
 FIRM = {"InpStartBalance": "50000", "InpDailyLimit": "4.0", "InpDailyFrom": "DAY_BALANCE", "InpDailyOf": "SIZE_DAY", "InpClock": "CLOCK_UTC", "InpResetHour": "22", "InpResetMinute": "0",
-        "InpTotalLimit": "6.0", "InpTotalType": "TOTAL_FIXED", "InpSafety": "10.0", "InpProfitTarget": "1.2", "InpConsistency": "25", "InpRiskPercent": "0.35", "InpHoldSeconds": "65", "InpFirstStop": "STOP_WIDE", "InpWideStop": "2.5",
+        "InpTotalLimit": "6.0", "InpTotalType": "TOTAL_FIXED", "InpSafety": "10.0", "InpConsistency": "25", "InpConsistencyWay": "CONSISTENCY_BEST_DAY", "InpCapBelow": "1000", "InpPayoutLeast": "150", "InpPayoutDays": "6", "InpRiskPercent": "0.35", "InpRiskAbove": "0.5", "InpWideMost": "0.9", "InpHoldSeconds": "65", "InpFirstStop": "STOP_WIDE", "InpWideStop": "2.5",
         "InpNoHedge": "true", "InpReopenSeconds": "20", "InpNewsBefore": "7", "InpNewsAfter": "6", "InpNewsOpen": "OPEN_CLOSE", "InpNewsOrder": "ORDER_REMOVE", "InpNewsUnknown": "UNKNOWN_BLOCK"}
+ONLY = {"GoldScalpSl1Demo": {"InpSameDay": "true"}}                          # the 5m bot always closes at 16:30 New York time
 
 
 def settings(source: str, change: dict) -> dict:
@@ -20,6 +21,6 @@ def settings(source: str, change: dict) -> dict:
 
 if __name__ == "__main__":
     for bot, chart in (("GoldScalpDipDemo", "5m"), ("GoldScalpSl1Demo", "15m")):
-        x = settings((Path(__file__).parent / f"{bot}.mq5").read_text(), FIRM)
+        x = settings((Path(__file__).parent / f"{bot}.mq5").read_text(), {**FIRM, **ONLY.get(bot, {})})
         text = f"; {bot}, {chart} gold chart, FundYourFX Instant Classic $50,000\r\n" + "".join(f"{k}={v}\r\n" for k, v in x.items())
         (Path(sys.argv[1]) / f"FundYourFX_{chart}_{bot}.set").write_bytes(b"\xff\xfe" + text.encode("utf-16-le"))      # as MT5 saves them

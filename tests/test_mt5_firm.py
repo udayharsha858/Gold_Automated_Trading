@@ -96,14 +96,14 @@ def test_account_number(minutes_file, tmp_path, bot):
 def test_the_settings_file_for_the_account(minutes_file, tmp_path, bot):
     """Both bots start and trade with every value of the file, and an open trade is closed before news."""
     sys.path.insert(0, str(ROOT / "mt5"))
-    from make_set import settings
-    from make_set import FIRM
+    from make_set import FIRM, ONLY, settings
     source = (ROOT / f"mt5/{SCALP[bot]}.mq5").read_text()
-    values = settings(source, FIRM)
+    change = {**FIRM, **ONLY.get(SCALP[bot], {})}
+    values = settings(source, change)
     assert all(v.replace(".", "").replace("-", "").isdigit() or v in ("true", "false", "USD") for v in values.values())
     news = tmp_path / "news"
     news.write_text("".join(f"{t},3,x\n" for t in range(FIRST // 86400 * 86400 + 61200, FIRST + 86400 * 400, 86400)))
-    exe = build(tmp_path, SCALP[bot], **{**FIRM, "InpAccount": "1", "InpStartBalance": "1e7"})
+    exe = build(tmp_path, SCALP[bot], **{**change, "InpAccount": "1", "InpStartBalance": "1e7"})
     env = {"M15": "1"} if bot == 2 else {}
     code, deals, log = run(exe, minutes_file, 0, 0, names=NAMES, NOTES="1", COMPANY="FundYourFX", NEWS=str(news), AHEAD="3", WHY="1", **env)
     ins = deals[deals.exit == 0]
