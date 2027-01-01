@@ -17,7 +17,7 @@ using std::string;
 typedef unsigned long ulong;
 typedef long datetime;
 struct MqlRates { datetime time; double open, high, low, close; };
-struct MqlDateTime { int day_of_week; };
+struct MqlDateTime { int day_of_week, mon, day, hour; };
 struct Deal { long time, entry; double price, lots, profit; int side; long id, reason; string note; long magic; };
 
 std::vector<MqlRates> days;
@@ -38,7 +38,7 @@ const double _Point = 0.001;
 const double OZ = 100;      // ounces in one lot
 
 enum ENUM_TIMEFRAMES { PERIOD_D1, PERIOD_H4, PERIOD_M5, PERIOD_M15, PERIOD_M30, PERIOD_H1, PERIOD_M1 };
-enum { ACCOUNT_COMPANY = 1000, ACCOUNT_SERVER, DEAL_PROFIT, DEAL_SWAP, DEAL_COMMISSION, MQL_TESTER, MQL_TRADE_ALLOWED, TERMINAL_TRADE_ALLOWED, ACCOUNT_TRADE_MODE, ACCOUNT_LOGIN,
+enum { ACCOUNT_COMPANY = 1000, ACCOUNT_SERVER, DEAL_PROFIT, DEAL_SWAP, DEAL_COMMISSION, MQL_TESTER, MQL_TRADE_ALLOWED, TERMINAL_TRADE_ALLOWED, TERMINAL_CONNECTED, ACCOUNT_TRADE_MODE, ACCOUNT_LOGIN,
        ACCOUNT_BALANCE, ACCOUNT_EQUITY, POSITION_TP, POSITION_VOLUME, POSITION_SWAP, ACCOUNT_MARGIN_FREE, SYMBOL_ASK, SYMBOL_BID, SYMBOL_TRADE_STOPS_LEVEL, SYMBOL_VOLUME_STEP,
        SYMBOL_VOLUME_MIN, SYMBOL_VOLUME_MAX, SYMBOL_TRADE_TICK_SIZE, POSITION_TYPE, POSITION_PRICE_OPEN, POSITION_SL,
        POSITION_TIME, POSITION_SYMBOL, POSITION_MAGIC, ORDER_SYMBOL, ORDER_MAGIC, ORDER_TYPE, ORDER_PRICE_OPEN, ORDER_SL, ORDER_VOLUME_CURRENT,
@@ -89,6 +89,7 @@ void ObjectSetString(long, const string &, int, const string &) {}
 bool GlobalVariableCheck(const string &n) { return globals.count(n); }
 void GlobalVariableSet(const string &n, double v) { globals[n] = v; }
 double GlobalVariableGet(const string &n) { return globals[n]; }
+bool GlobalVariableSetOnCondition(const string &n, double v, double was) { if (globals[n] != was) return false; globals[n] = v; return true; }
 long MQLInfoInteger(int p) { return p == MQL_TESTER ? testerMode : 1; }
 long TerminalInfoInteger(int) { return 1; }
 long AccountInfoInteger(int p) { return p == ACCOUNT_MARGIN_MODE ? (getenv("NETTING") ? 0 : ACCOUNT_MARGIN_MODE_RETAIL_HEDGING) : p == ACCOUNT_TRADE_MODE ? (demoAccount ? 0 : 2) : 1; }
@@ -98,7 +99,7 @@ double AccountInfoDouble(int p) {
     return v;
 }
 datetime TimeCurrent() { return nowT; }
-void TimeToStruct(datetime t, MqlDateTime &m) { m.day_of_week = (t / 86400 + 4) % 7; }
+void TimeToStruct(datetime t, MqlDateTime &m) { m.day_of_week = (t / 86400 + 4) % 7; time_t x = t; tm g = *gmtime(&x); m.mon = g.tm_mon + 1; m.day = g.tm_mday; m.hour = g.tm_hour; }
 datetime iTime(const string &, int period, int i) {
     if (period == PERIOD_D1 && i == 0) return nowT / 86400 * 86400;
     return today - i >= 0 ? days[today - i].time : 0;
@@ -203,6 +204,7 @@ std::vector<Release> releases;
 int lastError = 0;
 ulong GetTickCount64() { return nowT * 1000; }
 datetime TimeTradeServer() { return nowT; }
+datetime TimeGMT() { return nowT - (getenv("AHEAD") ? atol(getenv("AHEAD")) * 3600 : 0); }      // the bars are AHEAD hours ahead of UTC
 void ResetLastError() { lastError = 0; }
 int GetLastError() { return lastError; }
 void StringToLower(string &s) { for (auto &c : s) c = tolower(c); }
@@ -253,7 +255,7 @@ int main(int c, char **v) {
     int code = OnInit();
     if (code) return code;
     if (c > 8 && g_auto) return 4;       // outside the tester, auto must start OFF
-    std::map<long, int> other;           // OTHER: lines "minute,1" and "minute,-1" when another bot's trade opens and has closed
+    std::map<long, int> other;           // OTHER: lines "minute,1" and "minute,-1" when another bot's trade opens and has closed. 2: it first takes the waiting order away. 3 and 4: the other bot, or a stranger, has a far order waiting
     if (getenv("OTHER")) { std::ifstream f(getenv("OTHER")); while (getline(f, line)) { long at; int what; std::stringstream(line) >> at >> x >> what; other[at] = what; } }
     size_t seen = 0;
     while (getline(fb, line)) {
@@ -268,7 +270,9 @@ int main(int c, char **v) {
 #endif
         if (b.time < first) continue;
         // A new day: the broker processes the opening price before the bot can react.
-        if (other.count(nowT) && other[nowT] > 0) openAt(1, b.open + spread, 0, 0.01, "another bot", 777);
+        if (other.count(nowT) && other[nowT] == 2 && ord.on) { globals["GOLDAWAY_1_" + std::to_string(ord.magic)] = 1; ord.on = false; }
+        if (other.count(nowT) && other[nowT] >= 3) { ord.on = ord.limit = true; ord.side = 1; ord.level = 1; ord.lots = 0.01; ord.magic = 888; if (other[nowT] == 3) globals["GOLDSTOP_1_888"] = 0.5; }
+        else if (other.count(nowT) && other[nowT] > 0) openAt(1, b.open + spread, 0, 0.01, "another bot", 777);
         if (other.count(nowT) && other[nowT] < 0) for (size_t i = positions.size(); i-- > 0;) if (positions[i].magic == 777) closeAt(i, b.open, DEAL_REASON_EXPERT);
         tick(b.open, spread, true); why(seen); OnTick(); why(seen);
 #ifdef SCALP

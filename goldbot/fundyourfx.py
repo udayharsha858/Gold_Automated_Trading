@@ -11,7 +11,7 @@ import pandas as pd
 from . import levels_filter as sl1, luxlayout as lux
 from .confluence import COSTS, results
 from .data import load
-from .news_pause import exact, pauses
+from .news_pause import AHEAD, exact, pauses
 from .one_trade import together
 from .points import load_m1
 from .spread_stop import cheap
@@ -23,15 +23,21 @@ def day_of(utc):
     return (utc - 22 * 3600) // 86400
 
 
-def prepare(m: dict, d15: pd.DataFrame, a: pd.DataFrame, b: pd.DataFrame, cost: str = "bright") -> list:
-    """Each trade with its result and the worst open result on each firm day, in units of the full planned loss."""
+def prepare(m: dict, d15: pd.DataFrame, a: pd.DataFrame, b: pd.DataFrame, cost: str = "bright", flat: np.ndarray | None = None) -> list:
+    """Each trade with its result and the worst open result on each firm day, in units of the full planned loss.
+    flat: minutes in which no trade may be open (news): a trade closes at the first price of such a minute. Signals that could then have been taken are left out."""
     end, way = sl1.arrays(d15)["end"], d15.way.to_numpy()
     out = []
     for x, name in ((a, "Trend"), (b, "SL1")):
         r, full = results(x, cost)
+        r = r.copy()
         i, j = (np.searchsorted(m["utc"], x[k]) for k in ("entry_time", "exit_time"))
         half = (way[np.searchsorted(end, m["t"][i], side="right") - 1] == -x.side.to_numpy()) if name == "SL1" else np.zeros(len(x), bool)
         for k, s in enumerate(x.side):
+            hit = np.flatnonzero(flat[i[k] + 1:j[k] + 1]) if flat is not None else []
+            if len(hit):
+                j[k] = i[k] + 1 + hit[0]
+                r[k] = max(((m["open"][j[k]] - x.entry.iat[k]) * s - COSTS[cost][0] - 2 * COSTS[cost][1]) / full[k], -1.0)
             bad = (m["low"] if s == 1 else m["high"])[i[k]:j[k] + 1]
             open_ = np.maximum(((bad - x.entry.iat[k]) * s - COSTS[cost][0] - COSTS[cost][1]) / full[k], -1.0)
             days = day_of(m["utc"][i[k]:j[k] + 1])
@@ -95,23 +101,28 @@ def comeback(now: float = 48_385.45, goal: float = 50_150.0) -> pd.DataFrame:
     """From the present balance: how often the account gets back to the first payout before the bot has to stop. One start each week of 2022 to November 2025, a year each, no commission."""
     m, bars = load_m1(), load()
     f5, f15 = lux.features(bars, 300), sl1.lines(lux.features(bars, 900), level=25)
-    pause, rows = pauses(m["t"], exact()), []
+    days = np.unique(m["t"] // 86400) * 86400
+    usual = np.sort(np.concatenate([days + AHEAD + 30600, days + AHEAD + 36000]))    # 8:30 and 10:00 New York on every day: more news than there is
+    rows = []
     for spread in (0.0, 0.20):
         COSTS["fyfx"] = (spread, 0.10)
         d5, d15 = cheap(f5, "dip", f5.R, spread + 0.28), cheap(f15, "lux", 1.1 * f15.R, spread + 0.28)
-        t = prepare(m, d15, *together(m, d5, d15, pause=pause, remove=True), cost="fyfx")
-        for safety in (0.25, 0.10):
-            for risk in (0.5, 0.25, 0.15, 0.10):
-                done = []
-                for start in pd.date_range("2022-01-03", "2025-11-10", freq="7D"):
-                    a, b = start.timestamp(), (start + pd.DateOffset(years=1)).timestamp()
-                    x = account([v for v in t if a <= v["in"] < b], risk, None, begin=now, goal=goal, safety=safety)
-                    done.append({**x, "days": (x["when"] - a) / 86400 if x.get("when") else None, "year": start.year})
-                x = pd.DataFrame(done)
-                back = x[x.state == "back"]
-                rows.append({"spread": spread, "bot stops at": round(START * (1 - TOTAL * (1 - safety))), "risk_%": risk, "starts": len(x), "back_%": round(len(back) / len(x) * 100), "bot stopped_%": round((x.state == "bot stopped").mean() * 100),
-                             "firm limit_%": round((x.state == "broke the firm's limit").mean() * 100), "still open_%": round((x.state == "alive").mean() * 100), "days back, median": back.days.median().round(), "slowest quarter": back.days.quantile(0.75).round(),
-                             "back_% by start year": " ".join(f"{k}:{(g.state == 'back').mean() * 100:.0f}" for k, g in x.groupby("year"))})
+        plain = pauses(m["t"], exact())
+        t = {"stays open": prepare(m, d15, *together(m, d5, d15, pause=plain, remove=True), cost="fyfx")}
+        for name, news in (("closes", exact()), ("closes, 8:30 and 10:00 daily", usual)):
+            pause = pauses(m["t"], news, 7, 6)
+            t[name] = prepare(m, d15, *together(m, d5, d15, pause=pause, remove=True), cost="fyfx", flat=pause)
+        for name, safety, risk in [("stays open", a, b) for a in (0.25, 0.10) for b in (0.5, 0.35, 0.25, 0.15, 0.10)] + [(a, 0.10, b) for a in list(t)[1:] for b in (0.35, 0.25)]:
+            done = []
+            for start in pd.date_range("2022-01-03", "2025-11-10", freq="7D"):
+                a, b = start.timestamp(), (start + pd.DateOffset(years=1)).timestamp()
+                x = account([v for v in t[name] if a <= v["in"] < b], risk, None, begin=now, goal=goal, safety=safety)
+                done.append({**x, "days": (x["when"] - a) / 86400 if x.get("when") else None, "year": start.year})
+            x = pd.DataFrame(done)
+            back = x[x.state == "back"]
+            rows.append({"open trade at news": name, "spread": spread, "bot stops at": round(START * (1 - TOTAL * (1 - safety))), "risk_%": risk, "starts": len(x), "back_%": round(len(back) / len(x) * 100), "bot stopped_%": round((x.state == "bot stopped").mean() * 100),
+                         "firm limit_%": round((x.state == "broke the firm's limit").mean() * 100), "still open_%": round((x.state == "alive").mean() * 100), "days back, median": back.days.median().round(), "slowest quarter": back.days.quantile(0.75).round(),
+                         "back_% by start year": " ".join(f"{k}:{(g.state == 'back').mean() * 100:.0f}" for k, g in x.groupby("year"))})
     return pd.DataFrame(rows)
 
 

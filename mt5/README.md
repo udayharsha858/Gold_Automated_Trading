@@ -119,6 +119,7 @@ For another firm, copy the values from its rules page.
 | `InpDailyFrom` | higher of both | Counted from the balance, the equity or the higher one at the start of the day |
 | `InpDailyOf` | starting balance | 4% of the starting balance ($2,000 on $50,000), or of the day's first amount |
 | `InpResetHour`, `InpResetMinute` | 1:00 | Start of the firm's day in **broker time**. BrightFunded: 23:30-23:59 in Central Europe, which is 1:00 on a broker clock 7 hours ahead of New York |
+| `InpClock` | broker time | In which time the hour above is. *UTC*: the bot works out the broker's clock from the computer's clock, for the firm's day and for New York time (`InpServerAhead` is then not used) |
 | `InpTotalLimit` | 8 | Total loss limit, %. 0 = none |
 | `InpTotalType` | fixed | Fixed, or trailing from the highest end-of-day balance or from the highest equity |
 | `InpTrailStops`, `InpHighest` | no, 0 | For trailing limits: whether the limit stops rising at the starting balance, and the highest value so far if the account is already in use |
@@ -130,6 +131,8 @@ For another firm, copy the values from its rules page.
 | `InpHoldSeconds` | 60 | Minimum trade duration. The bot's own exits and the profit target wait for it. If the firm fails trades shorter than 60 seconds, 65 is safer than 60 |
 | `InpFirstStop` | real stop from the start | The stop loss during the minimum duration, see below |
 | `InpWideStop` | 3 | The emergency stop is this many times as far away as the real one |
+| `InpNoHedge` | false | For firms that forbid hedging: the waiting order is taken away while another gold trade is open, and the Trend bot takes it away before it opens a trade. It comes back afterwards unless price touched SL1 or TP1 |
+| `InpReopenSeconds` | 0 | No new trade this many seconds after a gold trade closed |
 
 - **Before a trade:** it is refused if the account could then fall to the safety level with every open trade and waiting order on the account at its stop, whichever bot or person placed them.
 - **During a trade:** once a second each bot compares the account's equity, open profit and loss included, with the safety level. At that level it closes its own trades and cancels its order,
@@ -145,6 +148,17 @@ For another firm, copy the values from its rules page.
   bots close their trades, take a waiting order away and wait for the firm's next day. The lower of this limit and `InpDailyProfit` ends the day ($1,500 here). The chart shows today's profit, the best day and its
   share of the total profit. Firms count differently: FTMO's 1-Step compares the best day with the sum of the profitable days, others with the total profit or the target, so compare with the firm's dashboard.
   The smaller the daily limit, the more it cuts the few big wins that pay for the losses (`docs/consistency_results.md`).
+
+## FundYourFX Instant Classic, v1.80 (1 Jan 2027)
+
+`python mt5/make_set.py <folder>` writes a settings file for each bot (F7 > Inputs > Load). **Type the account number in `InpAccount`**: the bots then trade on that account and no other, also if MT5 does not call it a demo
+account. Without the number they only show signals there. With `InpNoHedge` a waiting gold order that neither bot placed stops the Trend bot from opening trades; the bots never delete such an order.
+
+The firm's news rule is stricter than it first looked: [a stop that is hit within 5 minutes of high-impact news is a violation](https://help.fundyourfx.com/trading-rules-guide/if-my-stop-loss-is-triggered-automatically-within-5-minutes-of-a-high-impact-new)
+and positions must be closed before (read 1 Jan 2027), while its general rules say trades may be held. The file follows the strict one: close 7 minutes before, trade again 6 minutes after. If the calendar cannot be read,
+no new trades.
+
+To run it beside the demo, install a second MT5 in another folder: each has its own files, charts and settings.
 
 ## Results
 

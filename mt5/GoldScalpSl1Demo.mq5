@@ -18,13 +18,14 @@
 //| order is placed and no trade is changed. An order that waits     |
 //| already stays and may fill. A setting can take it away instead.  |
 //|                                                                  |
-//| DEMO ACCOUNTS ONLY. No profitable edge has been proven.          |
+//| DEMO ACCOUNTS ONLY, unless InpAccount names the account.         |
+//| No profitable edge has been proven.                              |
 //| A prop firm's evaluation account can look like a demo account to |
 //| MT5, so accounts of known prop firms get signals only.            |
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.70"
+#property version   "1.80"
 
 #include <Trade/Trade.mqh>
 
@@ -70,6 +71,11 @@ enum ENUM_NEWS_UNKNOWN
    UNKNOWN_BLOCK   // No new trades and no waiting orders
   };
 
+enum ENUM_CLOCK
+  {
+   CLOCK_BROKER,   // Broker time, as set here
+   CLOCK_UTC       // UTC. The bot works out the broker's clock from this computer's clock
+  };
 enum ENUM_DAY_FROM
   {
    DAY_HIGHER,     // The higher of balance and equity
@@ -93,7 +99,8 @@ input double InpStartBalance  = 0;      // Starting balance of the account ($, 0
 input double InpDailyLimit    = 4.0;    // Firm's daily loss limit (%, 0 = none)
 input ENUM_DAY_FROM InpDailyFrom = DAY_HIGHER;    // Daily limit is counted from this, at the start of the day
 input ENUM_DAY_SIZE InpDailyOf   = SIZE_START;    // Size of the daily limit
-input int    InpResetHour     = 1;      // Firm's new day starts at this hour, in broker time
+input ENUM_CLOCK InpClock     = CLOCK_BROKER; // The hour below is in
+input int    InpResetHour     = 1;      // Firm's new day starts at this hour
 input int    InpResetMinute   = 0;      // and this minute
 input double InpTotalLimit    = 8.0;    // Firm's total loss limit (%, 0 = none)
 input ENUM_TOTAL_TYPE InpTotalType = TOTAL_FIXED; // Total limit: fixed or trailing
@@ -107,6 +114,8 @@ input double InpRiskPercent   = 0.5;    // Risk per trade (% of balance), at mos
 input int    InpHoldSeconds   = 60;     // Minimum trade duration (seconds). Only the stop loss or the loss limits close sooner
 input ENUM_FIRST_STOP InpFirstStop = STOP_START; // Stop loss during the minimum duration. The target always waits for it
 input double InpWideStop      = 3.0;    // Emergency stop: this many times the real stop distance (1.5 to 10)
+input bool   InpNoHedge       = false;  // No hedging: a waiting order is taken away while another gold trade is open
+input int    InpReopenSeconds = 0;      // No new trade this many seconds after a gold trade closed (0 = off, at most 60)
 
 input group "TRADING RULES"
 input bool   InpOneTrade      = true;   // No new trade while any gold trade is open on the account
@@ -133,6 +142,7 @@ input ENUM_NEWS_ORDER InpNewsOrder = ORDER_LEAVE; // Waiting limit order during 
 input ENUM_NEWS_UNKNOWN InpNewsUnknown = UNKNOWN_TRADE; // If the MT5 calendar cannot be read
 
 input group "BOT"
+input long   InpAccount       = 0;      // Trade only on this account number, also if it is no demo account (0 = any demo account)
 input bool   InpAutoAtStart   = true;   // Start with auto trading ON
 input bool   InpResetSafety   = false;  // Forget the saved starting balance and highest value and start again from today's balance
 input bool   InpPhoneAlerts   = false;  // Send alerts to the MT5 phone app
@@ -142,6 +152,8 @@ CTrade   g_trade;
 bool     g_auto = false;
 bool     g_tester = false;
 bool     g_signalOnly = false;
+bool     g_clockKnown = false;
+long     g_ahead = 0;                     // seconds the broker's clock is ahead of UTC
 string   g_baseName;
 string   g_dayName;
 string   g_startName;
@@ -200,7 +212,7 @@ int OnInit()
    g_tester = (MQLInfoInteger(MQL_TESTER) != 0);
    if(!IsDemo())
      {
-      Alert("GoldScalpSl1Demo works on DEMO accounts only. This account is not a demo account.");
+      Alert(InpAccount != 0 ? "GoldScalpSl1Demo: the number in InpAccount is not the number of this account." : "GoldScalpSl1Demo works on DEMO accounts only. This account is not a demo account.");
       return(INIT_FAILED);
      }
    string name = _Symbol;
@@ -223,7 +235,7 @@ int OnInit()
    if(InpRiskPercent <= 0 || InpRiskPercent > 1 || InpExtraCost < 0 || InpMaxCost < 0 || InpDailyProfit < 0 || InpStartBalance < 0 || InpHighest < 0 ||
       InpDailyLimit < 0 || InpDailyLimit >= 100 || InpTotalLimit < 0 || InpTotalLimit >= 100 || InpSafety < 0 || InpSafety >= 100 ||
       InpResetHour < 0 || InpResetHour > 23 || InpResetMinute < 0 || InpResetMinute > 59 ||
-      InpStretch <= 0 || InpAdxLevel < 0 || InpLevelAtr <= 0 || InpStopAt <= 1 || InpMostCandles < 1 || InpMostCandles > 1000 || InpHoldSeconds < 0 ||
+      InpStretch <= 0 || InpAdxLevel < 0 || InpLevelAtr <= 0 || InpStopAt <= 1 || InpMostCandles < 1 || InpMostCandles > 1000 || InpHoldSeconds < 0 || InpReopenSeconds < 0 || InpReopenSeconds > 60 ||
       InpNewsBefore < 0 || InpNewsBefore > 120 || InpNewsAfter < 0 || InpNewsAfter > 120)
      {
       Alert("GoldScalpSl1Demo: a setting is out of range.");
@@ -271,6 +283,8 @@ int OnInit()
 
 bool IsDemo()
   {
+   if(InpAccount != 0 && !g_tester)
+      return(AccountInfoInteger(ACCOUNT_LOGIN) == InpAccount);
    return(g_tester || AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO);
   }
 
@@ -296,7 +310,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(id != CHARTEVENT_OBJECT_CLICK || sparam != BUTTON)
       return;
    if(g_signalOnly)
-      Alert("Gold SL1: this looks like a prop account, so the bot only shows signals here.");
+      Alert("Gold SL1: this looks like a prop account, so the bot only shows signals here. To trade, type the account number in InpAccount.");
    else
       g_auto = !g_auto;          // an open trade is still managed when auto is OFF
    DrawButton();
@@ -308,6 +322,11 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
 void Sync()
   {
    datetime now = TimeCurrent();
+   if(!ReadClock())
+     {
+      Show();
+      return;                                          // the firm's day is not known yet
+     }
    TrackDay(now);
    ReadNews(now);
    if(now < g_nextSync || !IsDemo())
@@ -329,7 +348,7 @@ void Sync()
       Manage(ticket, now);
    else if(FindOrder() != 0 || Waiting() != 0)
      {
-      if(NewsNow(now) == "" || InpNewsOrder == ORDER_REMOVE || InpNewsNew == NEW_ALLOW || !g_auto || DayProfitHit())
+      if(NewsNow(now) == "" || InpNewsOrder == ORDER_REMOVE || InpNewsNew == NEW_ALLOW || !g_auto || DayProfitHit() || (InpNoHedge && GoldTradeOpen()))
          Watch(now);
       else
          g_status = (FindOrder() != 0) ? "NEWS PAUSE: the waiting order stays as it is" : "NEWS PAUSE: no order is placed now";
@@ -345,6 +364,81 @@ void Sync()
   }
 
 //+------------------------------------------------------------------+
+//| The broker's clock. CLOCK_BROKER: the settings say it. CLOCK_UTC:|
+//| it is worked out from the clock of this computer                 |
+//+------------------------------------------------------------------+
+bool ReadClock()
+  {
+   if(InpClock == CLOCK_BROKER)
+      return(true);
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED))
+      return(g_clockKnown);
+   datetime broker = TimeTradeServer(), utc = TimeGMT();
+   if(broker <= 0 || utc <= 0 || AccountInfoDouble(ACCOUNT_BALANCE) <= 0)
+      return(g_clockKnown);
+   long ahead = (long)MathRound((double)(broker - utc) / 1800.0) * 1800;
+   if(ahead < -12 * 3600 || ahead > 14 * 3600)
+      return(g_clockKnown);                            // not connected yet
+   g_ahead = ahead;
+   g_clockKnown = true;
+   return(true);
+  }
+
+// Seconds after midnight, broker time, at which the firm's day starts
+long ResetAt()
+  {
+   return(InpResetHour * 3600 + InpResetMinute * 60 + (InpClock == CLOCK_UTC ? g_ahead : 0));
+  }
+
+string ClockText()
+  {
+   if(InpClock == CLOCK_BROKER)
+      return("");
+   if(!g_clockKnown)
+      return("\nWaiting for the broker's clock");
+   long at = (ResetAt() + 2 * 86400) % 86400;
+   return(StringFormat("\nBroker clock is UTC %+.1f hours. The firm's day starts at %02d:%02d broker time", g_ahead / 3600.0, (int)(at / 3600), (int)(at % 3600 / 60)));
+  }
+
+//+------------------------------------------------------------------+
+//| A firm that forbids hedging and quick re-entries                 |
+//+------------------------------------------------------------------+
+string AwayName(const long magic)                      // 1 when another bot took this bot's waiting order away
+  {
+   return("GOLDAWAY_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + IntegerToString(magic));
+  }
+
+// The bots run side by side, so only one of them may send an order within three seconds: the other one must see that trade first
+bool TakeTurn()
+  {
+   string name = "GOLDTURN_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN));
+   if(!GlobalVariableCheck(name))
+      GlobalVariableSet(name, 0);
+   double last = GlobalVariableGet(name), clock = (double)GetTickCount64() / 1000.0;
+   if(last > 0 && clock >= last && clock - last < 3.0)
+      return(false);
+   return(GlobalVariableSetOnCondition(name, clock, last));
+  }
+
+// Whether a gold trade on the account closed less than InpReopenSeconds ago
+bool JustClosed(const datetime now)
+  {
+   if(InpReopenSeconds <= 0 || !HistorySelect(now - 86400, now + 60))
+      return(false);
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0 || HistoryDealGetInteger(deal, DEAL_ENTRY) == DEAL_ENTRY_IN)
+         continue;
+      string name = HistoryDealGetString(deal, DEAL_SYMBOL);
+      StringToUpper(name);
+      if((StringFind(name, "XAU") >= 0 || StringFind(name, "GOLD") >= 0) && now - HistoryDealGetInteger(deal, DEAL_TIME) < InpReopenSeconds)
+         return(true);
+     }
+   return(false);
+  }
+
+//+------------------------------------------------------------------+
 //| Remember balance and equity at the start of each firm day, and   |
 //| the highest value for a trailing limit                           |
 //+------------------------------------------------------------------+
@@ -357,7 +451,7 @@ void TrackDay(const datetime now)
       GlobalVariableSet(g_baseName, balance);
    if(!GlobalVariableCheck(g_peakName))
       GlobalVariableSet(g_peakName, MathMax(StartBalance(), MathMax(balance, InpHighest)));
-   datetime started = now - (now - InpResetHour * 3600 - InpResetMinute * 60) % 86400;
+   datetime started = now - (now - ResetAt()) % 86400;
    if(!GlobalVariableCheck(g_dayName) || GlobalVariableGet(g_dayName) != (double)started)
      {
       double before = balance - ResultSince(started, now);        // right also if MT5 was closed at the start of the day
@@ -448,9 +542,11 @@ string LimitText()
 bool PropAccount()
   {
    string firm = AccountInfoString(ACCOUNT_COMPANY) + " " + AccountInfoString(ACCOUNT_SERVER);
-   string words[8] = {"BRIGHT", "FUNDED", "FUNDING", "PROP", "FTMO", "5ERS", "CHALLENGE", "EVALUATION"};
+   if(InpAccount != 0 && AccountInfoInteger(ACCOUNT_LOGIN) == InpAccount)
+      return(false);                                   // the user named this account
+   string words[9] = {"BRIGHT", "FUNDYOUR", "FUNDED", "FUNDING", "PROP", "FTMO", "5ERS", "CHALLENGE", "EVALUATION"};
    StringToUpper(firm);
-   for(int i = 0; i < 8; i++)
+   for(int i = 0; i < 9; i++)
       if(StringFind(firm, words[i]) >= 0)
          return(true);
    return(false);
@@ -514,7 +610,7 @@ string ConsistencyText()
       long type = HistoryDealGetInteger(deal, DEAL_TYPE);
       if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL)
          continue;
-      long at = (HistoryDealGetInteger(deal, DEAL_TIME) - InpResetHour * 3600 - InpResetMinute * 60) / 86400;
+      long at = (HistoryDealGetInteger(deal, DEAL_TIME) - ResetAt()) / 86400;
       if(at != day)
          sum = 0;
       day = at;
@@ -587,6 +683,8 @@ void Watch(const datetime now)
    MqlRates d[];
    int n = CopyRates(_Symbol, PERIOD_M1, 0, (int)MathMin((now - look) / 60 + 2, 10000), d);
    string why = (side == 0) ? "old order cancelled" : "";
+   if(order == 0 && GlobalVariableGet(g_sentName) == 1 && GlobalVariableCheck(AwayName(InpMagic)) && GlobalVariableGet(AwayName(InpMagic)) == 1)
+      GlobalVariableSet(g_sentName, 0);                // the other bot took it away for its own trade, it may come back
    if(order == 0 && GlobalVariableGet(g_sentName) == 1)
       why = "Order filled or removed, waiting for the next signal";      // never send a second order for the same signal
    for(int i = 0; i < n && why == ""; i++)
@@ -612,6 +710,8 @@ void Watch(const datetime now)
       g_supportEnd = c.ended;
      }
    string reason = Against(side);
+   if(reason == "" && InpNoHedge && order != 0 && GoldTradeOpen())
+      reason = "another gold trade is open";
    bool against = (reason != "");
    // The trend changed for or against the trade: send the order again with the right size
    double sent = GlobalVariableCheck(g_weightName) ? GlobalVariableGet(g_weightName) : InpRiskPercent;
@@ -632,7 +732,7 @@ void Watch(const datetime now)
       return;
      }
    g_doneCandle = ended;                               // one signal at a time
-   if(against || (order == 0 && TradeBlocks(side)))
+   if(against || ((order == 0 || (resize && InpNoHedge)) && TradeBlocks(side)))
      {
       double price = (side > 0) ? SymbolInfoDouble(_Symbol, SYMBOL_BID) : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
       if((price - sl1) * side <= 0)
@@ -1160,9 +1260,16 @@ string Against(const int side)
 // While another gold trade is open the signal waits without an order
 bool TradeBlocks(const int side)
   {
-   if(!InpOneTrade || !GoldTradeOpen())
+   string why = "";
+   if((InpOneTrade || InpNoHedge) && GoldTradeOpen())
+      why = "a gold trade is open";
+   else if(JustClosed(TimeCurrent()))
+      why = StringFormat("a gold trade closed less than %d seconds ago", InpReopenSeconds);
+   else if(InpNoHedge && g_auto && !TakeTurn())
+      why = "the other bot has just sent an order";
+   if(why == "")
       return(false);
-   g_status = StringFormat("WAIT: a gold trade is open, no %s order now", side > 0 ? "BUY" : "SELL");
+   g_status = "WAIT: " + why + StringFormat(", no %s order now", side > 0 ? "BUY" : "SELL");
    return(true);
   }
 
@@ -1216,6 +1323,7 @@ void Place(const int side)
    GlobalVariableSet(g_spreadName, spread);
    g_closeWhy = "";
    GlobalVariableSet(StopName(InpMagic), stop);
+   GlobalVariableSet(AwayName(InpMagic), 0);
    double first = FirstStop(side, price, stop);
    string note = "sl1: " + trend;                      // stays in the account history, so every trade keeps its trend
    bool ok;
@@ -1510,7 +1618,7 @@ void Show()
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
       warn = "\nTurn on Algo Trading in MT5, otherwise no order can be sent.";
    if(g_signalOnly)
-      warn += "\nProp account: signals only, the bot will not trade here.";
+      warn += "\nProp account: signals only. To trade here, type the account number in InpAccount.";
    ulong deal = 0;
    string last = LastExit(deal);
    if(deal != g_lastExit)
@@ -1520,7 +1628,7 @@ void Show()
    if(deal != g_lastExit || g_record == "")
       g_record = Record();
    g_lastExit = deal;
-   Comment("\n\n\n\nGold SL1 touch, DEMO only, not proven\nTrend: ", g_trendText, "\n", LimitText(), "\n", ConsistencyText(), "\n", NewsText(TimeCurrent()), "\n", g_costText, "\n", g_status, g_levelText == "" ? "" : "\n" + g_levelText,
+   Comment("\n\n\n\nGold SL1 touch, not proven\nTrend: ", g_trendText, "\n", LimitText(), ClockText(), "\n", ConsistencyText(), "\n", NewsText(TimeCurrent()), "\n", g_costText, "\n", g_status, g_levelText == "" ? "" : "\n" + g_levelText,
            last == "" ? "" : "\n" + last, "\n", g_record, warn);
   }
 
