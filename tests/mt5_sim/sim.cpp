@@ -188,7 +188,7 @@ struct CTrade {
     bool PositionClose(ulong t) { sent(); int i = find(t); closeAt(i, positions[i].side > 0 ? bid : ask, DEAL_REASON_EXPERT); return true; }
     bool PositionModify(ulong t, double sl, double tp) {sent(); 
         auto &q = positions[find(t)];
-        if ((sl - q.sl) * q.side < 0) { std::cerr << "stop moved backwards\n"; exit(3); }
+        if (q.sl > 0 && (sl - q.sl) * q.side < 0) { std::cerr << "stop moved backwards\n"; exit(3); }
         q.sl = sl; q.tp = tp; return true;
     }
 };
@@ -230,7 +230,7 @@ void tick(double price, double spread, bool gap) {
     for (size_t i = positions.size(); i-- > 0;) {
         Position q = positions[i];
         double p = q.side > 0 ? bid : ask;
-        if ((p - q.sl) * q.side <= 0) closeAt(i, gap ? p : q.sl, DEAL_REASON_SL);
+        if (q.sl > 0 && (p - q.sl) * q.side <= 0) closeAt(i, gap ? p : q.sl, DEAL_REASON_SL);
         else if (q.tp > 0 && (p - q.tp) * q.side >= 0) closeAt(i, gap ? p : q.tp, DEAL_REASON_TP);
     }
 }

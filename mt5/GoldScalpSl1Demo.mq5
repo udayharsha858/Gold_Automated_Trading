@@ -35,6 +35,13 @@ enum ENUM_AGAINST
    AGAINST_FULL    // Full risk
   };
 
+enum ENUM_FIRST_STOP
+  {
+   STOP_START,     // Real stop from the start (safest)
+   STOP_WIDE,      // Wide emergency stop first, real stop after the minimum duration
+   STOP_NONE       // No stop until the minimum duration. NO PROTECTION if MT5 disconnects
+  };
+
 enum ENUM_NEWS_LEVEL
   {
    NEWS_HIGH,      // High impact only (red folder)
@@ -98,6 +105,8 @@ input double InpProfitTarget  = 8.0;    // Firm's profit target (% of the starti
 input double InpConsistency   = 0;      // Consistency rule: most profit in one day (% of the profit target, 0 = off)
 input double InpRiskPercent   = 0.5;    // Risk per trade (% of balance), at most 1
 input int    InpHoldSeconds   = 60;     // Minimum trade duration (seconds). Only the stop loss or the loss limits close sooner
+input ENUM_FIRST_STOP InpFirstStop = STOP_START; // Stop loss during the minimum duration. The target always waits for it
+input double InpWideStop      = 3.0;    // Emergency stop: this many times the real stop distance (1.5 to 10)
 
 input group "TRADING RULES"
 input bool   InpOneTrade      = true;   // No new trade while any gold trade is open on the account
@@ -220,6 +229,11 @@ int OnInit()
       Alert("GoldScalpSl1Demo: a setting is out of range.");
       return(INIT_PARAMETERS_INCORRECT);
      }
+   if(InpWideStop < 1.5 || InpWideStop > 10)
+     {
+      Alert("GoldScalpSl1Demo: InpWideStop must be from 1.5 to 10.");
+      return(INIT_PARAMETERS_INCORRECT);
+     }
    if(InpProfitTarget < 0 || InpProfitTarget > 100 || InpConsistency < 0 || InpConsistency > 100 || (InpConsistency > 0 && InpProfitTarget <= 0))
      {
       Alert("GoldScalpSl1Demo: InpProfitTarget and InpConsistency are percentages from 0 to 100, and the consistency rule needs a profit target.");
@@ -303,7 +317,7 @@ void Sync()
    if(LimitReached() && (ticket != 0 || FindOrder() != 0 || Waiting() != 0))
      {
       g_closeWhy = "loss limit too close";
-      if(ticket != 0 && !g_trade.PositionClose(ticket))
+      if(ticket != 0 && !TooYoung(ticket, now) && !g_trade.PositionClose(ticket))
          g_status = "Change refused: " + g_trade.ResultRetcodeDescription();
       ulong order = FindOrder();
       if(order != 0)
@@ -648,7 +662,7 @@ void Manage(const ulong ticket, const datetime now)
    double stop = PositionGetDouble(POSITION_SL), target = PositionGetDouble(POSITION_TP);
    datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
    datetime signal = opened;
-   double size = MathAbs(entry - stop) / (InpStopAt - 1.0), from = entry + side * size, spread = 0;
+   double size = MathAbs(entry - PlannedStop(InpMagic, entry, stop)) / (InpStopAt - 1.0), from = entry + side * size, spread = 0;
    if(GlobalVariableCheck(g_sizeName))
      {
       size = GlobalVariableGet(g_sizeName);
@@ -659,9 +673,20 @@ void Manage(const ulong ticket, const datetime now)
    // A sell closes at the ask, so its target is one spread higher
    double goal = RoundPrice(from + side * 2.0 * size + (side < 0 ? spread : 0));
    g_status = StringFormat("HOLD %s from %s, stop %s, TP2 %s", side > 0 ? "BUY" : "SELL",
-                           DoubleToString(entry, _Digits), DoubleToString(stop, _Digits), DoubleToString(goal, _Digits));
+                           DoubleToString(entry, _Digits), StopText(stop), DoubleToString(goal, _Digits));
    if(now - opened < InpHoldSeconds)
-      return;                                          // the stop loss is already at the broker
+     {
+      if(InpFirstStop != STOP_START)
+         g_status += StringFormat(". The real stop comes after %d seconds", InpHoldSeconds);
+      return;
+     }
+   if(!RealStop(ticket, side, InpMagic, stop, target))      // before the news rule: a trade is not left without its stop
+     {
+      g_closeWhy = "past its stop when the minimum duration ended";
+      if(!g_trade.PositionClose(ticket))
+         g_status = "Change refused: " + g_trade.ResultRetcodeDescription();
+      return;
+     }
    if(InpNewsOpen == OPEN_LEAVE && NewsNow(now) != "")
      {
       g_status = "NEWS PAUSE: the open trade stays as it is, stop and target work at the broker";
@@ -865,6 +890,64 @@ bool ReadTrend(const datetime at)
 string Word(const int side)
   {
    return(side > 0 ? "up" : side < 0 ? "down" : "unclear");
+  }
+
+//+------------------------------------------------------------------+
+//| For firms that fail an account when a trade closes too soon: the |
+//| real stop can wait for the minimum duration. It is kept in a     |
+//| global variable that every bot in this MT5 can read.             |
+//+------------------------------------------------------------------+
+string StopName(const long magic)
+  {
+   return("GOLDSTOP_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + IntegerToString(magic));
+  }
+
+// The stop that is sent with the order, 0 for none
+double FirstStop(const int side, const double from, const double stop)
+  {
+   if(InpFirstStop == STOP_NONE && InpHoldSeconds > 0)
+      return(0);
+   if(InpFirstStop == STOP_WIDE && InpHoldSeconds > 0)
+      return(RoundPrice(from - side * MathAbs(from - stop) * InpWideStop));
+   return(stop);
+  }
+
+// The stop a trade or order is planned with, for the account's open risk
+double PlannedStop(const long magic, const double entry, const double stop)
+  {
+   string name = StopName(magic);
+   double real = GlobalVariableCheck(name) ? GlobalVariableGet(name) : 0;
+   if(real <= 0 || (stop > 0 && (InpFirstStop == STOP_START || MathAbs(entry - stop) <= MathAbs(entry - real))))
+      return(stop);                                    // also when it was moved closer since
+   return(real);
+  }
+
+// After the minimum duration: put the real stop in place. False when price is already past it, so the trade must close
+bool RealStop(const ulong ticket, const int side, const long magic, double &stop, const double target)
+  {
+   string name = StopName(magic);
+   double real = GlobalVariableCheck(name) ? GlobalVariableGet(name) : 0;
+   if(real <= 0 || (stop > 0 && (InpFirstStop == STOP_START || (real - stop) * side < _Point / 2.0)))
+      return(true);                                    // it is there already, or moved closer since
+   double price = (side > 0) ? SymbolInfoDouble(_Symbol, SYMBOL_BID) : SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   if((price - real) * side <= 0)
+      return(false);
+   if((price - real) * side > SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point && g_trade.PositionModify(ticket, real, target))
+      stop = real;
+   return(true);                                       // if the broker refuses, the next second tries again
+  }
+
+// A trade that is too young to close at the bot's own loss level waits, unless half the safety margin is used up
+bool TooYoung(const ulong ticket, const datetime now)
+  {
+   if(InpFirstStop == STOP_START || !PositionSelectByTicket(ticket) || now - (datetime)PositionGetInteger(POSITION_TIME) >= InpHoldSeconds)
+      return(false);
+   return(AccountInfoDouble(ACCOUNT_EQUITY) > (MathMax(DailyFloor(false), TotalFloor(false)) + SafetyFloor()) / 2.0);
+  }
+
+string StopText(const double stop)
+  {
+   return(stop > 0 ? DoubleToString(stop, _Digits) : "NONE yet");
   }
 
 //+------------------------------------------------------------------+
@@ -1132,12 +1215,14 @@ void Place(const int side)
      }
    GlobalVariableSet(g_spreadName, spread);
    g_closeWhy = "";
+   GlobalVariableSet(StopName(InpMagic), stop);
+   double first = FirstStop(side, price, stop);
    string note = "sl1: " + trend;                      // stays in the account history, so every trade keeps its trend
    bool ok;
    if((side > 0 ? ask - price : price - bid) <= 0)     // price is already past SL1
-      ok = (side > 0) ? g_trade.Buy(lots, _Symbol, 0, stop, 0, note) : g_trade.Sell(lots, _Symbol, 0, stop, 0, note);
+      ok = (side > 0) ? g_trade.Buy(lots, _Symbol, 0, first, 0, note) : g_trade.Sell(lots, _Symbol, 0, first, 0, note);
    else
-      ok = (side > 0) ? g_trade.BuyLimit(lots, price, _Symbol, stop, 0, ORDER_TIME_GTC, 0, note) : g_trade.SellLimit(lots, price, _Symbol, stop, 0, ORDER_TIME_GTC, 0, note);
+      ok = (side > 0) ? g_trade.BuyLimit(lots, price, _Symbol, first, 0, ORDER_TIME_GTC, 0, note) : g_trade.SellLimit(lots, price, _Symbol, first, 0, ORDER_TIME_GTC, 0, note);
    if(ok && waiting != 0)
      {
       GlobalVariableSet(g_sideName, side);
@@ -1160,19 +1245,25 @@ double OpenRisk()
    double sum = 0, loss = 0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
-      if(PositionGetTicket(i) == 0 || PositionGetDouble(POSITION_SL) <= 0)
+      if(PositionGetTicket(i) == 0)
+         continue;
+      double stop = PlannedStop(PositionGetInteger(POSITION_MAGIC), PositionGetDouble(POSITION_PRICE_OPEN), PositionGetDouble(POSITION_SL));
+      if(stop <= 0)
          continue;
       ENUM_ORDER_TYPE type = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-      if(OrderCalcProfit(type, PositionGetString(POSITION_SYMBOL), PositionGetDouble(POSITION_VOLUME), PositionGetDouble(POSITION_PRICE_OPEN), PositionGetDouble(POSITION_SL), loss) && loss < 0)
+      if(OrderCalcProfit(type, PositionGetString(POSITION_SYMBOL), PositionGetDouble(POSITION_VOLUME), PositionGetDouble(POSITION_PRICE_OPEN), stop, loss) && loss < 0)
          sum -= loss;
      }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
      {
-      if(OrderGetTicket(i) == 0 || OrderGetDouble(ORDER_SL) <= 0)
+      if(OrderGetTicket(i) == 0)
+         continue;
+      double stop = PlannedStop(OrderGetInteger(ORDER_MAGIC), OrderGetDouble(ORDER_PRICE_OPEN), OrderGetDouble(ORDER_SL));
+      if(stop <= 0)
          continue;
       long kind = OrderGetInteger(ORDER_TYPE);
       ENUM_ORDER_TYPE type = (kind == ORDER_TYPE_BUY_LIMIT || kind == ORDER_TYPE_BUY_STOP) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-      if(OrderCalcProfit(type, OrderGetString(ORDER_SYMBOL), OrderGetDouble(ORDER_VOLUME_CURRENT), OrderGetDouble(ORDER_PRICE_OPEN), OrderGetDouble(ORDER_SL), loss) && loss < 0)
+      if(OrderCalcProfit(type, OrderGetString(ORDER_SYMBOL), OrderGetDouble(ORDER_VOLUME_CURRENT), OrderGetDouble(ORDER_PRICE_OPEN), stop, loss) && loss < 0)
          sum -= loss;
      }
    return(sum);

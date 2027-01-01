@@ -127,12 +127,20 @@ For another firm, copy the values from its rules page.
 | `InpProfitTarget` | 8 | The firm's profit target, % of the starting balance. Only for the consistency rule |
 | `InpConsistency` | 0 | Consistency rule: the day ends at this share of the profit target. 0 = the firm has none |
 | `InpRiskPercent` | 0.5 | Risk for each trade, % |
-| `InpHoldSeconds` | 60 | Minimum trade duration. The bot's own exits and the profit target wait for it |
+| `InpHoldSeconds` | 60 | Minimum trade duration. The bot's own exits and the profit target wait for it. If the firm fails trades shorter than 60 seconds, 65 is safer than 60 |
+| `InpFirstStop` | real stop from the start | The stop loss during the minimum duration, see below |
+| `InpWideStop` | 3 | The emergency stop is this many times as far away as the real one |
 
 - **Before a trade:** it is refused if the account could then fall to the safety level with every open trade and waiting order on the account at its stop, whichever bot or person placed them.
 - **During a trade:** once a second each bot compares the account's equity, open profit and loss included, with the safety level. At that level it closes its own trades and cancels its order,
   also before the minimum duration. It does not touch trades opened by hand. In a price gap or with MT5 closed, a loss can go past the level.
 - The chart shows the equity, the levels at which the bot stops and the firm's own levels. Compare them with the firm's dashboard.
+- **Stop loss and the minimum duration, since 1 Jan 2027 (v1.70):** some firms fail an account when a trade closes within 60 seconds, by stop, target or hand. `InpFirstStop` has three choices:
+  *real stop from the start* (default, safest; a stop can close a trade within 60 seconds), *wide emergency stop first* (three times as far, the real stop follows after the minimum duration), *no stop until the minimum
+  duration*. With the last one **nothing protects the trade if MT5, the server or the internet stops**. With both, a loss in the first minute can be bigger than the planned risk, up to three times with the wide stop.
+  If price is past the real stop when the time is up, the bot closes the trade then. The real stop is put in place also during a news pause. The lot size always comes from the real stop. The bots' own loss level waits
+  for the minimum duration too, unless half the safety margin is used up. A trade closed by hand cannot be held back.
+  On the past prices of 2022 to 2026 about 10 of 898 trades hit their stop within the first minute or two.
 - **Consistency, since 1 Jan 2027 (v1.70):** $50,000, 8% target and 40% give at most $4,000 x 40% = $1,600 a day. The profit of every trade on the account counts, whichever bot or person opened it. At the limit the
   bots close their trades, take a waiting order away and wait for the firm's next day. The lower of this limit and `InpDailyProfit` ends the day ($1,500 here). The chart shows today's profit, the best day and its
   share of the total profit. Firms count differently: FTMO's 1-Step compares the best day with the sum of the profitable days, others with the total profit or the target, so compare with the firm's dashboard.
