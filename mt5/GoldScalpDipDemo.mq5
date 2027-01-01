@@ -18,7 +18,7 @@
 //| Never put passwords here.                                        |
 //+------------------------------------------------------------------+
 #property copyright "Gold Automated Trading"
-#property version   "1.60"
+#property version   "1.70"
 
 #include <Trade/Trade.mqh>
 
@@ -81,6 +81,8 @@ input bool   InpTrailStops    = false;  // A trailing limit stops rising at the 
 input double InpHighest       = 0;      // Trailing: highest balance or equity so far ($, 0 = the bot keeps track)
 input double InpSafety        = 25.0;   // Safety margin: stop this much before each limit (% of the limit)
 input double InpDailyProfit   = 3.0;    // Close the day at this profit (% of the day's starting equity, 0 = off)
+input double InpProfitTarget  = 8.0;    // Firm's profit target (% of the starting balance), for the consistency rule
+input double InpConsistency   = 0;      // Consistency rule: most profit in one day (% of the profit target, 0 = off)
 input double InpRiskPercent   = 0.5;    // Risk per trade (% of balance), at most 1
 input int    InpHoldSeconds   = 60;     // Minimum trade duration (seconds). Only the stop loss or the loss limits close sooner
 
@@ -190,6 +192,11 @@ int OnInit()
       InpNewsBefore < 0 || InpNewsBefore > 120 || InpNewsAfter < 0 || InpNewsAfter > 120)
      {
       Alert("GoldScalpDipDemo: a setting is out of range.");
+      return(INIT_PARAMETERS_INCORRECT);
+     }
+   if(InpProfitTarget < 0 || InpProfitTarget > 100 || InpConsistency < 0 || InpConsistency > 100 || (InpConsistency > 0 && InpProfitTarget <= 0))
+     {
+      Alert("GoldScalpDipDemo: InpProfitTarget and InpConsistency are percentages from 0 to 100, and the consistency rule needs a profit target.");
       return(INIT_PARAMETERS_INCORRECT);
      }
    g_signalOnly = PropAccount();
@@ -433,15 +440,79 @@ bool PropAccount()
    return(false);
   }
 
+// Most profit the consistency rule allows in one day, in money. 0 means the rule is off
+double DayCap()
+  {
+   return(StartBalance() * InpProfitTarget / 100.0 * InpConsistency / 100.0);
+  }
+
+// Balance at which the day ends: the daily profit or the consistency rule, whichever comes first. 0 means none
 double DayTarget()
   {
-   return(GlobalVariableGet(g_startName) * (1.0 + InpDailyProfit / 100.0));
+   double target = (InpDailyProfit > 0) ? GlobalVariableGet(g_startName) * (1.0 + InpDailyProfit / 100.0) : 0;
+   if(DayCap() > 0)
+     {
+      double most = GlobalVariableGet(g_dayName + "_balance") + DayCap();
+      target = (target > 0) ? MathMin(target, most) : most;
+     }
+   return(target);
   }
 
 bool DayProfitHit()
   {
    // A hair of tolerance, because the last fill can be a few cents off
-   return(InpDailyProfit > 0 && AccountInfoDouble(ACCOUNT_BALANCE) >= DayTarget() * 0.9995);
+   return(DayTarget() > 0 && AccountInfoDouble(ACCOUNT_BALANCE) >= DayTarget() * 0.9995);
+  }
+
+// The open profit of several trades together can reach the day's target before any of them does alone
+bool TogetherAtTarget()
+  {
+   return(DayTarget() > 0 && PositionsTotal() > 1 && AccountInfoDouble(ACCOUNT_EQUITY) >= DayTarget());
+  }
+
+string DayDone()
+  {
+   return(StringFormat("Day's profit limit reached (%.2f), done for today", DayTarget() - GlobalVariableGet(g_dayName + "_balance")));
+  }
+
+//+------------------------------------------------------------------+
+//| Consistency rule: today's limit, and the best day so far against |
+//| the total profit, from every closed trade on the account         |
+//+------------------------------------------------------------------+
+string ConsistencyText()
+  {
+   if(DayCap() <= 0)
+      return("Consistency rule OFF");
+   string text = StringFormat("Consistency %.0f%% of a %.2f target: at most %.2f a day, today %.2f", InpConsistency, StartBalance() * InpProfitTarget / 100.0, DayCap(),
+                              AccountInfoDouble(ACCOUNT_BALANCE) - GlobalVariableGet(g_dayName + "_balance"));
+   if(!HistorySelect(0, TimeCurrent() + 60))
+      return(text);
+   double total = 0, sum = 0, best = 0;
+   long day = -1;
+   int count = HistoryDealsTotal();
+   for(int i = 0; i < count; i++)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0)
+         continue;
+      long type = HistoryDealGetInteger(deal, DEAL_TYPE);
+      if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL)
+         continue;
+      long at = (HistoryDealGetInteger(deal, DEAL_TIME) - InpResetHour * 3600 - InpResetMinute * 60) / 86400;
+      if(at != day)
+         sum = 0;
+      day = at;
+      double result = HistoryDealGetDouble(deal, DEAL_PROFIT) + HistoryDealGetDouble(deal, DEAL_SWAP) + HistoryDealGetDouble(deal, DEAL_COMMISSION);
+      sum += result;
+      total += result;
+      best = MathMax(best, sum);                       // a day's highest point, so never too low
+     }
+   text += StringFormat("\nBest day %.2f, total profit %.2f", best, total);
+   if(total > 0)
+      text += StringFormat(", so the best day is %.0f%% of it", 100.0 * best / total);
+   if(best > total * InpConsistency / 100.0)
+      text += StringFormat(". The total must reach %.2f", MathMax(best * 100.0 / InpConsistency, StartBalance() * InpProfitTarget / 100.0));
+   return(text);
   }
 
 //+------------------------------------------------------------------+
@@ -452,7 +523,7 @@ double DayTargetPrice(const int side, const double entry)
   {
    double gain = 0;
    ENUM_ORDER_TYPE type = (side > 0) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-   if(InpDailyProfit <= 0 ||
+   if(DayTarget() <= 0 ||
       !OrderCalcProfit(type, _Symbol, PositionGetDouble(POSITION_VOLUME), entry, entry + side, gain) || gain <= 0)
       return(0);
    double need = DayTarget() - AccountInfoDouble(ACCOUNT_BALANCE) - PositionGetDouble(POSITION_SWAP);
@@ -484,6 +555,8 @@ void Manage(const ulong ticket, const datetime now)
    double newStop = stop;
    if(MinuteOfDay(now) >= 1410 || DayTime(now) / DAY != DayTime(opened) / DAY)
       why = "end of day";
+   else if(TogetherAtTarget())
+      why = "day's profit limit reached with all open trades";
    else if(CloseForNews(now))
       why = "closed before the news";
    ChartState c;
@@ -815,7 +888,7 @@ void LookForEntry(const datetime now)
      }
    if(DayProfitHit())
      {
-      g_status[g_rule] = StringFormat("Daily profit of %.1f%% reached, done for today", InpDailyProfit);
+      g_status[g_rule] = DayDone();
       Notify(g_status[g_rule]);
       return;
      }
@@ -1338,7 +1411,7 @@ void Show()
    if(deal != g_lastExit || g_record == "")
       g_record = Record();
    g_lastExit = deal;
-   Comment("\n\n\n\nGold scalp, DEMO only, not proven\nTrend: ", g_trendText, "\n", LimitText(), "\n", NewsText(TimeCurrent()), "\n", g_costText, "\nTrend rule: ", g_status[0], "\nOther rule: ", g_rules == 2 ? g_status[1] : g_status[1] == "" ? "OFF" : "OFF. " + g_status[1], g_signText == "" ? "" : "\n" + g_signText, last == "" ? "" : "\n" + last,
+   Comment("\n\n\n\nGold scalp, DEMO only, not proven\nTrend: ", g_trendText, "\n", LimitText(), "\n", ConsistencyText(), "\n", NewsText(TimeCurrent()), "\n", g_costText, "\nTrend rule: ", g_status[0], "\nOther rule: ", g_rules == 2 ? g_status[1] : g_status[1] == "" ? "OFF" : "OFF. " + g_status[1], g_signText == "" ? "" : "\n" + g_signText, last == "" ? "" : "\n" + last,
            "\n", g_record,
            "\nCheck: New York time now should be ", StringFormat("%02d:%02d", (int)(((DayTime(TimeCurrent()) + DAY - 7 * 3600) % DAY) / 3600), (int)((TimeCurrent() % 3600) / 60)), warn);
   }

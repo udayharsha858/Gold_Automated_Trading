@@ -124,6 +124,8 @@ For another firm, copy the values from its rules page.
 | `InpTrailStops`, `InpHighest` | no, 0 | For trailing limits: whether the limit stops rising at the starting balance, and the highest value so far if the account is already in use |
 | `InpSafety` | 25 | The bots stop this share of the limit earlier: at 3% and 6% instead of 4% and 8% |
 | `InpDailyProfit` | 3 | Close the day at this profit, % |
+| `InpProfitTarget` | 8 | The firm's profit target, % of the starting balance. Only for the consistency rule |
+| `InpConsistency` | 0 | Consistency rule: the day ends at this share of the profit target. 0 = the firm has none |
 | `InpRiskPercent` | 0.5 | Risk for each trade, % |
 | `InpHoldSeconds` | 60 | Minimum trade duration. The bot's own exits and the profit target wait for it |
 
@@ -131,7 +133,10 @@ For another firm, copy the values from its rules page.
 - **During a trade:** once a second each bot compares the account's equity, open profit and loss included, with the safety level. At that level it closes its own trades and cancels its order,
   also before the minimum duration. It does not touch trades opened by hand. In a price gap or with MT5 closed, a loss can go past the level.
 - The chart shows the equity, the levels at which the bot stops and the firm's own levels. Compare them with the firm's dashboard.
-- The bots do not pause for news. Funded BrightFunded accounts may not trade from 5 minutes before to 5 minutes after major news, so this has to be added before that stage.
+- **Consistency, since 1 Jan 2027 (v1.70):** $50,000, 8% target and 40% give at most $4,000 x 40% = $1,600 a day. The profit of every trade on the account counts, whichever bot or person opened it. At the limit the
+  bots close their trades, take a waiting order away and wait for the firm's next day. The lower of this limit and `InpDailyProfit` ends the day ($1,500 here). The chart shows today's profit, the best day and its
+  share of the total profit. Firms count differently: FTMO's 1-Step compares the best day with the sum of the profitable days, others with the total profit or the target, so compare with the firm's dashboard.
+  The smaller the daily limit, the more it cuts the few big wins that pay for the losses (`docs/consistency_results.md`).
 
 ## Results
 
