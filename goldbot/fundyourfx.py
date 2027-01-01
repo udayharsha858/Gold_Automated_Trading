@@ -43,7 +43,12 @@ def prepare(m: dict, d15: pd.DataFrame, a: pd.DataFrame, b: pd.DataFrame, cost: 
             days = day_of(m["utc"][i[k]:j[k] + 1])
             worst = {int(d): float(open_[days == d].min()) for d in np.unique(days)}
             worst[int(days[-1])] = min(worst[int(days[-1])], r[k])
-            out.append({"bot": name, "in": int(m["utc"][i[k]]), "out": int(m["utc"][j[k]]), "side": int(s), "r": float(r[k]), "part": 0.5 if half[k] else 1.0, "worst": worst})
+            good = ((m["high"] if s == 1 else m["low"])[i[k]:j[k] + 1] - x.entry.iat[k]) * s
+            good[-1] = (m["open"][j[k]] - x.entry.iat[k]) * s if j[k] > i[k] else 0.0                   # in the last minute the exit may come first
+            net, at = (good - COSTS[cost][0] - COSTS[cost][1]) / full[k], m["open"][i[k]:j[k] + 1]
+            best = {int(d): float(net[days == d].max()) for d in np.unique(days)}
+            first = {int(d): float(((at[days == d][0] - x.entry.iat[k]) * s - COSTS[cost][0] - 2 * COSTS[cost][1]) / full[k]) for d in np.unique(days)}
+            out.append({"bot": name, "in": int(m["utc"][i[k]]), "out": int(m["utc"][j[k]]), "side": int(s), "r": float(r[k]), "part": 0.5 if half[k] else 1.0, "worst": worst, "best": best, "open": first})
     return sorted(out, key=lambda v: v["in"])
 
 

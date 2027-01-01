@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 FIRM = {"InpStartBalance": "50000", "InpDailyLimit": "4.0", "InpDailyFrom": "DAY_BALANCE", "InpDailyOf": "SIZE_DAY", "InpClock": "CLOCK_UTC", "InpResetHour": "22", "InpResetMinute": "0",
-        "InpTotalLimit": "6.0", "InpTotalType": "TOTAL_FIXED", "InpSafety": "10.0", "InpRiskPercent": "0.35", "InpHoldSeconds": "65", "InpFirstStop": "STOP_WIDE", "InpWideStop": "2.5",
+        "InpTotalLimit": "6.0", "InpTotalType": "TOTAL_FIXED", "InpSafety": "10.0", "InpProfitTarget": "1.2", "InpConsistency": "25", "InpRiskPercent": "0.35", "InpHoldSeconds": "65", "InpFirstStop": "STOP_WIDE", "InpWideStop": "2.5",
         "InpNoHedge": "true", "InpReopenSeconds": "20", "InpNewsBefore": "7", "InpNewsAfter": "6", "InpNewsOpen": "OPEN_CLOSE", "InpNewsOrder": "ORDER_REMOVE", "InpNewsUnknown": "UNKNOWN_BLOCK"}
 
 
