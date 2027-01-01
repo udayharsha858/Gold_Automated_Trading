@@ -1,0 +1,116 @@
+"""Both demo bots on a FundYourFX Instant Classic account of $50,000. python -m goldbot.fundyourfx
+
+Rules from help.fundyourfx.com, read 1 Jan 2027: daily loss 4% of the last end-of-day balance with open losses, day from 22:00 UTC; total loss 6% static; no trade opened around red news; no hedging;
+six trading days and $150 for a payout, asked for weekly. Review sites only: no day above 25% of the profit of a payout. The bots stop a quarter earlier, at 3% and 4.5%, and a day at +3%.
+One account starts each month of 2022 to 2025 and runs for twelve months. Assumed: each payout takes the whole profit, the floor stays. Costs as in the other tests: $0.28 spread and commission, $0.10 slippage a fill."""
+import numpy as np
+import pandas as pd
+
+from . import levels_filter as sl1, luxlayout as lux
+from .confluence import COSTS, results
+from .data import load
+from .news_pause import exact, pauses
+from .one_trade import together
+from .points import load_m1
+from .spread_stop import cheap
+
+START, DAILY, TOTAL, SAFETY, CAP = 50_000.0, 0.04, 0.06, 0.25, 0.03
+
+
+def day_of(utc):
+    return (utc - 22 * 3600) // 86400
+
+
+def prepare(m: dict, d15: pd.DataFrame, a: pd.DataFrame, b: pd.DataFrame) -> list:
+    """Each trade with its result and the worst open result on each firm day, in units of the full planned loss."""
+    end, way = sl1.arrays(d15)["end"], d15.way.to_numpy()
+    out = []
+    for x, name in ((a, "Trend"), (b, "SL1")):
+        r, full = results(x, "bright")
+        i, j = (np.searchsorted(m["utc"], x[k]) for k in ("entry_time", "exit_time"))
+        half = (way[np.searchsorted(end, m["t"][i], side="right") - 1] == -x.side.to_numpy()) if name == "SL1" else np.zeros(len(x), bool)
+        for k, s in enumerate(x.side):
+            bad = (m["low"] if s == 1 else m["high"])[i[k]:j[k] + 1]
+            open_ = np.maximum(((bad - x.entry.iat[k]) * s - COSTS["bright"][0] - COSTS["bright"][1]) / full[k], -1.0)
+            days = day_of(m["utc"][i[k]:j[k] + 1])
+            worst = {int(d): float(open_[days == d].min()) for d in np.unique(days)}
+            worst[int(days[-1])] = min(worst[int(days[-1])], r[k])
+            out.append({"bot": name, "in": int(m["utc"][i[k]]), "out": int(m["utc"][j[k]]), "side": int(s), "r": float(r[k]), "part": 0.5 if half[k] else 1.0, "worst": worst})
+    return sorted(out, key=lambda v: v["in"])
+
+
+def account(trades: list, risk: float, best_day: float | None, trailing: bool = False, keep: float = 0.0, cap: float = CAP) -> dict:
+    """best_day: share of a payout that one day may make, None for no such rule. keep: profit left in the account at a payout."""
+    balance, peak, today, day_start = START, START, None, START
+    paid, payouts, traded, days, last, held, lowest, state = 0.0, 0, set(), {}, trades[0]["in"], [], START, "alive"
+
+    def floors(part):
+        return max((peak if trailing else START) - part * TOTAL * START, day_start * (1 - part * DAILY))
+    for n in range(len(trades) + 1):
+        now = trades[n]["in"] if n < len(trades) else 1 << 60
+        for v in sorted([h for h in held if h["out"] <= now], key=lambda h: h["out"]):           # what closed before this entry, day by day
+            for d in sorted(v["worst"]):
+                if d != today and d > (today or 0):
+                    today, day_start = d, balance
+                low = balance + v["money"] * v["worst"][d] + sum(min(h["money"] * h["worst"].get(d, 0), 0) for h in held if h is not v)
+                lowest = min(lowest, low)
+                if low <= floors(1.0):
+                    return {"state": "broke the firm's limit", "paid": paid, "payouts": payouts, "lowest": lowest}
+            balance += v["money"] * v["r"]
+            days[today] = days.get(today, 0.0) + v["money"] * v["r"]
+            peak = max(peak, balance)
+            held.remove(v)
+            profit = balance - START - keep
+            if not held and len(traded) >= 6 and v["out"] - last >= 7 * 86400 and profit >= 150 and (best_day is None or max(days.values()) <= best_day * profit):
+                paid, payouts, traded, days, last = paid + profit, payouts + 1, set(), {}, v["out"]
+                balance, peak = balance - profit, balance - profit
+                day_start = balance
+        if n == len(trades):
+            break
+        v = dict(trades[n])
+        d = int(day_of(v["in"]))
+        if d != today:
+            today, day_start = d, balance
+        money = balance * risk / 100 * v["part"]
+        if balance - money - sum(h["money"] for h in held) < floors(1 - SAFETY):
+            state = "bot stopped" if balance - money < (peak if trailing else START) * 1.0 - (1 - SAFETY) * TOTAL * START else state
+            continue
+        if balance >= day_start * (1 + cap):
+            continue
+        state = "alive"
+        v["money"] = money
+        traded.add(d)
+        held.append(v)
+    return {"state": state, "paid": paid, "payouts": payouts, "lowest": lowest, "left": balance - START}
+
+
+def main() -> None:
+    m, bars = load_m1(), load()
+    d5, d15 = lux.features(bars, 300), sl1.lines(lux.features(bars, 900), level=25)
+    d5, d15 = cheap(d5, "dip", d5.R), cheap(d15, "lux", 1.1 * d15.R)
+    pause = pauses(m["t"], exact())
+    sets = {k: [v for v in prepare(m, d15, *together(m, d5, d15, pause=pause, remove=k == "removed")) if v["in"] >= pd.Timestamp("2022").timestamp()] for k in ("left", "removed")}
+    hedged = [(p, q) for p in sets["left"] for q in sets["left"] if p["bot"] == "Trend" and q["bot"] == "SL1" and q["in"] < p["out"] and q["out"] > p["in"]]
+    print(f"bots as they are: {len(hedged)} times both bots have a trade open, {sum(p['side'] != q['side'] for p, q in hedged)} of them in opposite directions; {len(sets['left'])} trades since 2022")
+    t = sets["removed"]
+    print(f"waiting order removed while a trade is open and in the news pause: {len(t)} trades; held under 60 s by the minute prices: {sum(v['out'] - v['in'] < 60 for v in t)}")
+    rows = []
+    for risk in (0.5, 0.25):
+        for label, more in (("static, no 25% rule", {"best_day": None}), ("static, 25% rule", {"best_day": 0.25}), ("static, 25% rule, day closes at 2R", {"best_day": 0.25, "cap": 2 * risk / 100}),
+                            ("static, 25% rule, $1,500 kept", {"best_day": 0.25, "keep": 1500.0}), ("trailing, 25% rule", {"best_day": 0.25, "trailing": True})):
+            done = []
+            for start in pd.date_range("2022-01-01", "2025-12-01", freq="MS"):
+                a, b = start.timestamp(), (start + pd.DateOffset(years=1)).timestamp()
+                done.append(account([v for v in t if a <= v["in"] < b], risk, **more))
+            x = pd.DataFrame(done)
+            rows.append({"risk_%": risk, "rules": label, "accounts": len(x), **{k: int((x.state == k).sum()) for k in ("broke the firm's limit", "bot stopped", "alive")}, "no payout": int((x.payouts == 0).sum()),
+                         "payouts a year": round(x.payouts.mean(), 1), "profit paid, median $": round(x.paid.median()), "average $": round(x.paid.mean()), "lowest balance": round(x.lowest.min())})
+    pd.set_option("display.width", 260, "display.max_columns", 20)
+    print(pd.DataFrame(rows).to_string(index=False))
+    for risk in (0.5, 0.25):
+        y = [account([v for v in t if v["in"] >= pd.Timestamp(f"{k}").timestamp() and v["in"] < pd.Timestamp(f"{k + 1}").timestamp()], risk, 0.25) for k in range(2022, 2027)]
+        print(risk, "by calendar year, 25% rule:", [(k, v["state"], v["payouts"], round(v["paid"]), round(v.get("left", 0))) for k, v in zip(range(2022, 2027), y)])
+
+
+if __name__ == "__main__":
+    main()

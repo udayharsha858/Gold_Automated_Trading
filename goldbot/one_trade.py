@@ -12,8 +12,9 @@ from .points import load_m1
 from .spread_stop import cheap
 
 
-def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, pause: np.ndarray | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, pause: np.ndarray | None = None, remove: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
     # pause: for each minute, True when nothing may be placed or changed (news). An order that waits stays and may fill
+    # remove: a waiting order is taken away while another trade is open and during a pause, so it never fills then
     pause = np.zeros(len(m["t"]), bool) if pause is None else pause
     a5, a15, t = lux.arrays(m, d5), sl1.arrays(d15), m["t"]
     trend, touch, trend_open, touch_open = [], [], [], []
@@ -52,7 +53,8 @@ def together(m: dict, d5: pd.DataFrame, d15: pd.DataFrame, rule: bool = True, pa
                     break
                 clear[(wait >= p) & (wait <= q)] = False
             clear = (clear | (not rule)) & ~pause[wait]
-            if not clear[begin:].any():
+            busy = pause[at] or any(p <= at <= q for p, q in trend_open[-5:])
+            if not clear[begin:].any() or remove and busy:
                 done, row = at + 1, None                                              # touched while no order could be placed
             else:
                 touch.append(row)
