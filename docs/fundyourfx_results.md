@@ -29,3 +29,32 @@ waiting order removed while a trade is open and in the news pause: 888 trades; h
   a trade is open and during news. v1.70 can do the second (`InpNewsOrder`), not the first.
 * Assumed: the firm's gold spread and commission are not published, so $0.28 an ounce together and $0.10 slippage a fill; a payout takes the whole profit and the $47,000 floor stays; weekly payouts; amounts are before the
   profit split, which starts at 50%. Accounts overlap, so they are not 48 separate proofs. The stop is at the broker from the start. Past prices, no guarantee.
+
+## From a balance of $48,385.45
+
+Run: `python -m goldbot.fundyourfx now`. The limits still count from $50,000. One start each week of January 2022 to November 2025 (202, overlapping), each for a year: does the account get to $50,150, the first possible
+payout, before the bot has to stop? No commission, as the account's history shows. Spread zero or $0.20, $0.10 slippage a fill. `InpSafety` 25 stops the bots at $47,750, 10 at $47,300.
+
+```
+spread  bot stops at  risk_%  starts  back_%  bot stopped_%  firm limit_%  still open_%  days back, median  slowest quarter            back_% by start year
+    0.0         47750    0.50     202      31             69             0             0               18.0             48.0 2022:25 2023:38 2024:30 2025:31
+    0.0         47750    0.25     202      39             61             0             0               95.0            165.0 2022:33 2023:52 2024:38 2025:33
+    0.0         47750    0.15     202      27             50             0            24              131.0            301.0  2022:27 2023:4 2024:47 2025:29
+    0.0         47750    0.10     202      20             29             0            51              229.0            265.0   2022:0 2023:0 2024:60 2025:18
+    0.0         47300    0.50     202      49             51             0             0               29.0             58.0 2022:40 2023:63 2024:47 2025:44
+    0.0         47300    0.25     202      51             47             0             2              115.0            193.0 2022:46 2023:56 2024:47 2025:56
+    0.0         47300    0.15     202      39             20             0            41              183.0            297.0 2022:27 2023:12 2024:83 2025:33
+    0.0         47300    0.10     202      20              1             0            78              233.0            275.0   2022:0 2023:0 2024:62 2025:18
+    0.2         47750    0.50     202      22             78             0             0               40.0             64.0  2022:25 2023:0 2024:42 2025:20
+    0.2         47750    0.25     202      22             69             0             9               80.0            101.0  2022:19 2023:0 2024:51 2025:18
+    0.2         47750    0.15     202      10             46             0            44              176.0            211.0    2022:0 2023:0 2024:40 2025:0
+    0.2         47750    0.10     202       0             26             0            73              295.0            295.0     2022:0 2023:0 2024:2 2025:0
+    0.2         47300    0.50     202      28             71             0             1               44.0             61.0  2022:37 2023:0 2024:45 2025:29
+    0.2         47300    0.25     202      27             45             0            28               87.0            163.0  2022:19 2023:0 2024:62 2025:27
+    0.2         47300    0.15     202      11             15             0            73              183.0            221.0    2022:0 2023:0 2024:42 2025:2
+    0.2         47300    0.10     202       0              0             0           100              295.0            295.0     2022:0 2023:0 2024:2 2025:0
+```
+
+* The distance up is $1,765 and down to the bot's stop $635 (or $1,085 with `InpSafety` 10). Pure chance would give about 26% (38%).
+* 0.25% risk with `InpSafety` 10: back in 51% of the starts at zero spread and 27% at $0.20. Less risk mostly means waiting longer, not getting back more often.
+* **`InpStartBalance` must be 50000 in both bots here.** At 0 the bot counts from the balance at its first run: it would stop at about $46,208, below the firm's floor of $47,000.

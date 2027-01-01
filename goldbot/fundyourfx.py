@@ -3,6 +3,8 @@
 Rules from help.fundyourfx.com, read 1 Jan 2027: daily loss 4% of the last end-of-day balance with open losses, day from 22:00 UTC; total loss 6% static; no trade opened around red news; no hedging;
 six trading days and $150 for a payout, asked for weekly. Review sites only: no day above 25% of the profit of a payout. The bots stop a quarter earlier, at 3% and 4.5%, and a day at +3%.
 One account starts each month of 2022 to 2025 and runs for twelve months. Assumed: each payout takes the whole profit, the floor stays. Costs as in the other tests: $0.28 spread and commission, $0.10 slippage a fill."""
+import sys
+
 import numpy as np
 import pandas as pd
 
@@ -21,17 +23,17 @@ def day_of(utc):
     return (utc - 22 * 3600) // 86400
 
 
-def prepare(m: dict, d15: pd.DataFrame, a: pd.DataFrame, b: pd.DataFrame) -> list:
+def prepare(m: dict, d15: pd.DataFrame, a: pd.DataFrame, b: pd.DataFrame, cost: str = "bright") -> list:
     """Each trade with its result and the worst open result on each firm day, in units of the full planned loss."""
     end, way = sl1.arrays(d15)["end"], d15.way.to_numpy()
     out = []
     for x, name in ((a, "Trend"), (b, "SL1")):
-        r, full = results(x, "bright")
+        r, full = results(x, cost)
         i, j = (np.searchsorted(m["utc"], x[k]) for k in ("entry_time", "exit_time"))
         half = (way[np.searchsorted(end, m["t"][i], side="right") - 1] == -x.side.to_numpy()) if name == "SL1" else np.zeros(len(x), bool)
         for k, s in enumerate(x.side):
             bad = (m["low"] if s == 1 else m["high"])[i[k]:j[k] + 1]
-            open_ = np.maximum(((bad - x.entry.iat[k]) * s - COSTS["bright"][0] - COSTS["bright"][1]) / full[k], -1.0)
+            open_ = np.maximum(((bad - x.entry.iat[k]) * s - COSTS[cost][0] - COSTS[cost][1]) / full[k], -1.0)
             days = day_of(m["utc"][i[k]:j[k] + 1])
             worst = {int(d): float(open_[days == d].min()) for d in np.unique(days)}
             worst[int(days[-1])] = min(worst[int(days[-1])], r[k])
@@ -39,10 +41,11 @@ def prepare(m: dict, d15: pd.DataFrame, a: pd.DataFrame, b: pd.DataFrame) -> lis
     return sorted(out, key=lambda v: v["in"])
 
 
-def account(trades: list, risk: float, best_day: float | None, trailing: bool = False, keep: float = 0.0, cap: float = CAP) -> dict:
-    """best_day: share of a payout that one day may make, None for no such rule. keep: profit left in the account at a payout."""
-    balance, peak, today, day_start = START, START, None, START
-    paid, payouts, traded, days, last, held, lowest, state = 0.0, 0, set(), {}, trades[0]["in"], [], START, "alive"
+def account(trades: list, risk: float, best_day: float | None, trailing: bool = False, keep: float = 0.0, cap: float = CAP, begin: float = START, goal: float = 0.0, safety: float = SAFETY) -> dict:
+    """best_day: share of a payout that one day may make, None for no such rule. keep: profit left in the account at a payout.
+    begin: balance now, the limits still count from START. goal: stop once the balance is there."""
+    balance, peak, today, day_start = begin, START, None, begin
+    paid, payouts, traded, days, last, held, lowest, state = 0.0, 0, set(), {}, trades[0]["in"], [], begin, "alive"
 
     def floors(part):
         return max((peak if trailing else START) - part * TOTAL * START, day_start * (1 - part * DAILY))
@@ -55,11 +58,13 @@ def account(trades: list, risk: float, best_day: float | None, trailing: bool = 
                 low = balance + v["money"] * v["worst"][d] + sum(min(h["money"] * h["worst"].get(d, 0), 0) for h in held if h is not v)
                 lowest = min(lowest, low)
                 if low <= floors(1.0):
-                    return {"state": "broke the firm's limit", "paid": paid, "payouts": payouts, "lowest": lowest}
+                    return {"state": "broke the firm's limit", "paid": paid, "payouts": payouts, "lowest": lowest, "when": v["out"]}
             balance += v["money"] * v["r"]
             days[today] = days.get(today, 0.0) + v["money"] * v["r"]
             peak = max(peak, balance)
             held.remove(v)
+            if goal and balance >= goal:
+                return {"state": "back", "when": v["out"], "lowest": lowest}
             profit = balance - START - keep
             if not held and len(traded) >= 6 and v["out"] - last >= 7 * 86400 and profit >= 150 and (best_day is None or max(days.values()) <= best_day * profit):
                 paid, payouts, traded, days, last = paid + profit, payouts + 1, set(), {}, v["out"]
@@ -72,8 +77,10 @@ def account(trades: list, risk: float, best_day: float | None, trailing: bool = 
         if d != today:
             today, day_start = d, balance
         money = balance * risk / 100 * v["part"]
-        if balance - money - sum(h["money"] for h in held) < floors(1 - SAFETY):
-            state = "bot stopped" if balance - money < (peak if trailing else START) * 1.0 - (1 - SAFETY) * TOTAL * START else state
+        if balance - money - sum(h["money"] for h in held) < floors(1 - safety):
+            if state == "alive":
+                when = v["in"]
+            state = "bot stopped" if balance - money < (peak if trailing else START) * 1.0 - (1 - safety) * TOTAL * START else state
             continue
         if balance >= day_start * (1 + cap):
             continue
@@ -81,10 +88,38 @@ def account(trades: list, risk: float, best_day: float | None, trailing: bool = 
         v["money"] = money
         traded.add(d)
         held.append(v)
-    return {"state": state, "paid": paid, "payouts": payouts, "lowest": lowest, "left": balance - START}
+    return {"state": state, "paid": paid, "payouts": payouts, "lowest": lowest, "left": balance - START, "when": when if state == "bot stopped" else None}
+
+
+def comeback(now: float = 48_385.45, goal: float = 50_150.0) -> pd.DataFrame:
+    """From the present balance: how often the account gets back to the first payout before the bot has to stop. One start each week of 2022 to November 2025, a year each, no commission."""
+    m, bars = load_m1(), load()
+    f5, f15 = lux.features(bars, 300), sl1.lines(lux.features(bars, 900), level=25)
+    pause, rows = pauses(m["t"], exact()), []
+    for spread in (0.0, 0.20):
+        COSTS["fyfx"] = (spread, 0.10)
+        d5, d15 = cheap(f5, "dip", f5.R, spread + 0.28), cheap(f15, "lux", 1.1 * f15.R, spread + 0.28)
+        t = prepare(m, d15, *together(m, d5, d15, pause=pause, remove=True), cost="fyfx")
+        for safety in (0.25, 0.10):
+            for risk in (0.5, 0.25, 0.15, 0.10):
+                done = []
+                for start in pd.date_range("2022-01-03", "2025-11-10", freq="7D"):
+                    a, b = start.timestamp(), (start + pd.DateOffset(years=1)).timestamp()
+                    x = account([v for v in t if a <= v["in"] < b], risk, None, begin=now, goal=goal, safety=safety)
+                    done.append({**x, "days": (x["when"] - a) / 86400 if x.get("when") else None, "year": start.year})
+                x = pd.DataFrame(done)
+                back = x[x.state == "back"]
+                rows.append({"spread": spread, "bot stops at": round(START * (1 - TOTAL * (1 - safety))), "risk_%": risk, "starts": len(x), "back_%": round(len(back) / len(x) * 100), "bot stopped_%": round((x.state == "bot stopped").mean() * 100),
+                             "firm limit_%": round((x.state == "broke the firm's limit").mean() * 100), "still open_%": round((x.state == "alive").mean() * 100), "days back, median": back.days.median().round(), "slowest quarter": back.days.quantile(0.75).round(),
+                             "back_% by start year": " ".join(f"{k}:{(g.state == 'back').mean() * 100:.0f}" for k, g in x.groupby("year"))})
+    return pd.DataFrame(rows)
 
 
 def main() -> None:
+    pd.set_option("display.width", 260, "display.max_columns", 20)
+    if "now" in sys.argv:
+        print(comeback().to_string(index=False))
+        return
     m, bars = load_m1(), load()
     d5, d15 = lux.features(bars, 300), sl1.lines(lux.features(bars, 900), level=25)
     d5, d15 = cheap(d5, "dip", d5.R), cheap(d15, "lux", 1.1 * d15.R)
