@@ -19,8 +19,23 @@ def settings(source: str, change: dict) -> dict:
     return {name: names.get(value, value) for name, value in {**found, **change}.items()}
 
 
+def lines(source: str, values: dict) -> list:
+    """Each setting under the name MT5 shows in Inputs, with the meaning of its numbers. Lines that start with ; are notes."""
+    choices = {kind: re.findall(r"^\s*[A-Z_]+\s*,?\s*//\s*(.*?)\s*$", body, flags=re.M) for kind, body in re.findall(r"^enum (\w+)\s*\{(.*?)\};", source, flags=re.M | re.S)}
+    out = []
+    for group, kind, name, note in re.findall(r"^input (?:group \"(.*?)\"|(\w+)\s+(\w+)\s*=[^;]+;\s*//\s*(.*?)\s*$)", source, flags=re.M):
+        if group:
+            out.append(f"; ===== {group.split(':')[0]} =====")
+            continue
+        out.append(f"; {note}")
+        out += [f";    {k} = {text}" for k, text in enumerate(choices.get(kind, []))]
+        out.append(f"{name}={values[name]}")
+    return out
+
+
 if __name__ == "__main__":
     for bot, chart in (("GoldScalpDipDemo", "5m"), ("GoldScalpSl1Demo", "15m")):
-        x = settings((Path(__file__).parent / f"{bot}.mq5").read_text(), {**FIRM, **ONLY.get(bot, {})})
-        text = f"; {bot}, {chart} gold chart, FundYourFX Instant Classic $50,000\r\n" + "".join(f"{k}={v}\r\n" for k, v in x.items())
+        source = (Path(__file__).parent / f"{bot}.mq5").read_text()
+        x = settings(source, {**FIRM, **ONLY.get(bot, {})})
+        text = f"; {bot}, {chart} gold chart, FundYourFX Instant Classic $50,000\r\n; Name in MT5 first, then the name in this file and its value. Change only what is after the = sign\r\n" + "".join(f"{line}\r\n" for line in lines(source, x))
         (Path(sys.argv[1]) / f"FundYourFX_{chart}_{bot}.set").write_bytes(b"\xff\xfe" + text.encode("utf-16-le"))      # as MT5 saves them

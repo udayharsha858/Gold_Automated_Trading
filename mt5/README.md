@@ -154,7 +154,7 @@ For another firm, copy the values from its rules page.
 
 ## FundYourFX Instant Classic, v1.90 (1 Jan 2027)
 
-`python mt5/make_set.py <folder>` writes a settings file for each bot (F7 > Inputs > Load). The 15m bot also gets `InpSameDay`: it closes at 16:30 New York time like the 5m bot and places no order until 18:00. If the market
+`python mt5/make_set.py <folder>` writes a settings file for each bot (F7 > Inputs > Load), with the name MT5 shows above each setting. The 15m bot also gets `InpSameDay`: it closes at 16:30 New York time like the 5m bot and places no order until 18:00. If the market
 closes early on a US holiday, there is no price to close at and a trade goes into the next day. **Type the account number in `InpAccount`**: the bots then trade on that account and no other, also if MT5 does not call it a demo
 account. Without the number they only show signals there. With `InpNoHedge` a waiting gold order that neither bot placed stops the Trend bot from opening trades; the bots never delete such an order.
 
